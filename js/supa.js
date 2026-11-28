@@ -24,7 +24,7 @@ const Supa = (function () {
     if (opts.token) headers.Authorization = 'Bearer ' + opts.token;
     else if (!apiKey.startsWith('sb_')) headers.Authorization = 'Bearer ' + apiKey;
     const ctl = new AbortController();
-    const timer = setTimeout(function () { ctl.abort(); }, TIMEOUT_MS);
+    const timer = setTimeout(function () { ctl.abort(); }, opts.timeout || TIMEOUT_MS);
     try {
       const res = await fetch(base + path, {
         method: method,

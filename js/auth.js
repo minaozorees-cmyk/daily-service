@@ -147,6 +147,11 @@ const Auth = (function () {
     return call(function (t) { return Supa.request('POST', '/rest/v1/rpc/' + name, { token: t, body: args || {} }); });
   }
 
+  /* v3.0.24: استدعاء Edge Function (مهلة اختيارية بالمللي ثانية) */
+  function fn(name, body, timeoutMs) {
+    return call(function (t) { return Supa.request('POST', '/functions/v1/' + name, { token: t, body: body || {}, timeout: timeoutMs }); });
+  }
+
   /* ---------- الدخول والتسجيل ---------- */
   async function finishSignIn() {
     const tok = sess.access_token;
@@ -316,6 +321,7 @@ const Auth = (function () {
     activity: activity,
     /* v1.2: للمزامنة (js/sync.js) — استدعاء بتوكن صالح مع تجديد/خروج إجباري عند فقد الجلسة */
     rpc: rpc,
+    fn: fn,
     get: function (path) { return call(function (t) { return Supa.request('GET', path, { token: t }); }); },
     errText: msgFor
   };
