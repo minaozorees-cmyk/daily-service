@@ -11,8 +11,8 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <title>الخدمة اليومية — كنيسة العذراء مريم والشهيد مارجرجس ببني خالد</title>
 
-  <link rel="stylesheet" href="css/app.css?v=3.0.23" />
-  <link rel="stylesheet" href="css/chmap.css?v=3.0.23" />
+  <link rel="stylesheet" href="css/app.css?v=3.0.27" />
+  <link rel="stylesheet" href="css/chmap.css?v=3.0.27" />
 </head>
 <body>
 
@@ -670,6 +670,37 @@
           <button class="btn btn-outline" onclick="deleteAdminPlan()">🗑️ حذف خطة هذا اليوم</button>
         </div>
 
+        <div class="owner-only json-box" id="planai-box" style="margin-top:14px;">
+          <label class="form-label">✨ توليد الخطة اليومية (مالك)</label>
+          <p class="json-hint">يبني التأمل والصلاة من الأجبية وتحدي الخدمة على القراءة المحددة في الأيام. حتى ٣٠ يومًا أو عدد الإصحاحات. لا يُحفظ شيء قبل المراجعة والاعتماد.</p>
+          <input type="date" id="planai-start" class="form-control" aria-label="تاريخ البداية" />
+          <label class="bulk-check"><input type="checkbox" id="planai-skip" checked /> تخطي الأيام المكتملة</label>
+          <label class="bulk-check"><input type="checkbox" id="planai-over" /> استبدال النص المحفوظ عند الاعتماد</label>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+            <button class="btn btn-gold btn-sm" id="planai-btn" onclick="planAiStart()">✨ توليد الخطة</button>
+            <button class="btn btn-outline btn-sm" id="planai-resume" onclick="planAiResume()" style="display:none;">🔁 استكمال</button>
+          </div>
+          <details id="planai-cfg" style="margin-top:10px;" ontoggle="if(this.open)planAiCfgLoad()">
+            <summary class="form-label" style="cursor:pointer;">🔑 إعدادات الذكاء الاصطناعي</summary>
+            <div id="planai-cfg-status" class="json-hint">…</div>
+            <select id="planai-cfg-prov" class="form-control" aria-label="المزوّد">
+              <option value="">المزوّد: تلقائي</option>
+              <option value="gemini">Gemini (Google)</option>
+              <option value="anthropic">Claude (Anthropic)</option>
+            </select>
+            <input id="planai-cfg-model" class="form-control" style="margin-top:6px;" dir="ltr" placeholder="اسم النموذج (فارغ = الافتراضي)" autocomplete="off" aria-label="اسم النموذج" />
+            <input id="planai-cfg-key" type="password" class="form-control" style="margin-top:6px;" dir="ltr" placeholder="مفتاح API جديد (فارغ = بلا تغيير)" autocomplete="off" aria-label="مفتاح API" />
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+              <button class="btn btn-primary btn-sm" onclick="planAiCfgSave()">💾 حفظ</button>
+              <button class="btn btn-outline btn-sm" onclick="planAiCfgTest()">🧪 اختبار الاتصال</button>
+              <button class="btn btn-outline btn-sm" onclick="planAiCfgDelKey()">🗑️ حذف المفتاح</button>
+            </div>
+            <div id="planai-cfg-msg" class="json-hint"></div>
+          </details>
+          <div id="planai-info" class="json-hint"></div>
+          <div id="planai-preview"></div>
+        </div>
+
         <div id="admin-slogans-box" style="margin-top:22px; padding-top:16px; border-top:1px solid var(--border);">
           <div class="honor-history-title">✨ شعار اليوم الروحي (الشواهد)</div>
           <div id="slogans-status" class="json-hint">…</div>
@@ -1069,22 +1100,23 @@
   <div id="admin-drawer-body" class="drawer-body"></div>
 </aside>
 
-<script src="js/version.js?v=3.0.23"></script>
-<script src="js/config.js?v=3.0.23"></script>
-<script src="js/supa.js?v=3.0.23"></script>
-<script src="js/auth.js?v=3.0.23"></script>
-<script src="js/sync.js?v=3.0.23"></script>
-<script src="js/books.js?v=3.0.23"></script>
-<script src="js/xlsx-lite.js?v=3.0.23"></script>
-<script src="js/app.js?v=3.0.23"></script>
-<script src="js/admin15.js?v=3.0.23"></script>
-<script src="js/admin16.js?v=3.0.23"></script>
-<script src="js/admin20.js?v=3.0.23"></script>
-<script src="js/admin21.js?v=3.0.23"></script>
-<script src="js/quiz3.js?v=3.0.23"></script>
-<script src="js/final21.js?v=3.0.23"></script>
-<script src="js/support.js?v=3.0.23"></script>
-<script src="js/update.js?v=3.0.23"></script>
-<script src="js/pwa.js?v=3.0.23"></script>
+<script src="js/version.js?v=3.0.27"></script>
+<script src="js/config.js?v=3.0.27"></script>
+<script src="js/supa.js?v=3.0.27"></script>
+<script src="js/auth.js?v=3.0.27"></script>
+<script src="js/sync.js?v=3.0.27"></script>
+<script src="js/books.js?v=3.0.27"></script>
+<script src="js/xlsx-lite.js?v=3.0.27"></script>
+<script src="js/app.js?v=3.0.27"></script>
+<script src="js/admin15.js?v=3.0.27"></script>
+<script src="js/admin16.js?v=3.0.27"></script>
+<script src="js/admin20.js?v=3.0.27"></script>
+<script src="js/admin21.js?v=3.0.27"></script>
+<script src="js/admin22.js?v=3.0.27"></script>
+<script src="js/quiz3.js?v=3.0.27"></script>
+<script src="js/final21.js?v=3.0.27"></script>
+<script src="js/support.js?v=3.0.27"></script>
+<script src="js/update.js?v=3.0.27"></script>
+<script src="js/pwa.js?v=3.0.27"></script>
 </body>
 </html>
