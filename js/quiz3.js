@@ -599,6 +599,19 @@
   window.q3BoardDetail = () => { bDetail = true; clearOpen(); renderBoard(); };
   window.q3BoardTotal = () => { boardCol = 'total'; bDetail = false; clearOpen(); renderBoard(); };
   window.q3BoardFilter = () => { bFilter = !bFilter; renderBoard(); };
+  /* v3.0.29: زر واتساب بجوار نتيجة المشارك (مسؤول/مالك): رسالة جاهزة بنتيجته وترتيبه؛ يُفتح واتساب والمسؤول يضغط إرسال */
+  window.q3BoardWa = (uid) => {
+    const u = me(); if (!u || (u.role !== 'admin' && u.role !== 'owner')) return;
+    const d = boardData(), r = d && (d.rows || []).find((x) => x.user_id === uid), a = accOf(uid);
+    let num = String((a && a.phone) || '').replace(/\D/g, '');
+    if (num.indexOf('00') === 0) num = num.slice(2); else if (num.indexOf('0') === 0) num = '20' + num.slice(1);
+    if (!r || num.length < 10) return showToast('رقم التليفون غير متاح لهذا الحساب.', 'error');
+    const msg = 'سلام ونعمة ' + (r.name || '') + '،\n' +
+      'نتيجتك في ' + (d.title || 'المسابقة') + ': ' + r.score + ' / ' + r.total + '\n' +
+      'ترتيبك: ' + r.rank + '\n' +
+      'ربنا يبارك خدمتك 🙏';
+    window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg), '_blank', 'noopener');
+  };
   window.q3BoardRow = (uid) => { openRows[uid] = !isOpen(uid); renderOut(); };
   window.q3BoardRefresh = () => { if (boardCid) window.q3BoardContest(boardCid); else boardFetch(true); };
   function statusInfo() {
@@ -728,7 +741,8 @@
       return `<article class="q3g-card ${lead ? 'top' : ''}" style="--k:${i}">
         <div class="q3g-head"><span class="q3g-medal ${rk <= 3 ? 'm' + rk : ''}">${medal}</span>
           <div class="q3g-who"><div class="q3g-name">${esc(r.name || '—')}</div>${lead ? '<span class="q3g-lead">⚡ متصدر</span>' : ''}</div>
-          <span class="q3g-score" dir="ltr">${ar(r.score)} / ${ar(r.total)}</span></div>
+          <span class="q3g-score" dir="ltr">${ar(r.score)} / ${ar(r.total)}</span>
+          <button type="button" class="q3g-wa" data-u="${esc(r.user_id)}" onclick="q3BoardWa(this.dataset.u)" aria-label="أرسل النتيجة واتساب" title="أرسل النتيجة واتساب" style="margin-inline-start:8px; border:1px solid #25d366; color:#128c7e; background:transparent; border-radius:999px; padding:4px 10px; font-size:.78rem; cursor:pointer;">💬 واتساب</button></div>
         ${nCh ? `<div class="q3g-bar"><i class="${pd >= 70 ? 'good' : pd >= 30 ? 'mid' : 'low'}" style="width:${pd}%"></i></div>
         <div class="q3g-prog">تم إنجاز ${ar(done)} من ${ar(nCh)} إصحاحًا (${ar(pd)}%)</div>` : ''}
         ${grid}${tog}</article>`;
