@@ -2521,3 +2521,31 @@
 .q3f-me-g{display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:center}
 .q3f-me-g strong{display:block;font-size:1.4rem}
 .q3f-me-g span{font-size:.85rem;opacity:.8}
+/* الجولة التعريفية (js/onboarding.js) */
+.ob-root { position: fixed; inset: 0; z-index: 8000; }
+.ob-shield { position: absolute; inset: 0; touch-action: none; background: transparent; }
+.ob-root.ob-nospot .ob-shield { background: rgba(15, 23, 42, 0.62); }
+.ob-spot {
+  position: fixed; display: none; border-radius: 14px; pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.62), 0 0 0 3px var(--gold);
+  transition: top .2s, left .2s, width .2s, height .2s;
+}
+.ob-card {
+  position: fixed; left: 12px; right: 12px; max-width: 460px; margin-inline: auto;
+  max-height: 72vh; overflow-y: auto;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 16px 16px 12px;
+}
+.ob-card.ob-bottom { bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+.ob-card.ob-top { top: calc(12px + env(safe-area-inset-top, 0px)); }
+.ob-card.ob-center { top: 50%; transform: translateY(-50%); }
+.ob-count { font-size: 0.75rem; font-weight: 700; color: var(--text-muted); margin-bottom: 4px; }
+.ob-title { font-size: 1.1rem; font-weight: 800; color: var(--primary); line-height: 1.6; margin-bottom: 4px; }
+.ob-body { font-size: 0.92rem; line-height: 1.9; margin-bottom: 12px; }
+.ob-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ob-actions .btn:disabled { opacity: 0.4; cursor: default; }
+.ob-skip {
+  display: block; margin: 8px auto 0; background: none; border: 0; padding: 6px 10px;
+  font: inherit; font-size: 0.82rem; font-weight: 700; color: var(--text-muted); cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) { .ob-spot { transition: none; } }
