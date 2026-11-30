@@ -299,6 +299,7 @@ function enterApp() {
   if (isStaffUser(user)) refreshAccounts(true);
   Sync.init();   // v1.2: ترحيل بيانات الجهاز مرة واحدة + بدء المزامنة
   restoreDraft();
+  try { if (window.Onboarding) Onboarding.maybeStart(); } catch (e) { /* الجولة اختيارية */ }   // جولة أول دخول
 }
 
 async function logout(message) {
