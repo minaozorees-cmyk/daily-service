@@ -63,20 +63,73 @@
   })();
 
   /* زر الكلمة المؤقتة وشارة «لم يغيّرها بعد» فوق كروت admin15 */
+  /* v3.0.29: تنبيه تكرار — اسم متطابق (بعد توحيد الهمزات والمسافات) أو رقم تليفون واحد */
+  function dupName(s) {
+    return String(s || '').toLowerCase().replace(/[\u064B-\u065F\u0640]/g, '')
+      .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
+  }
+  function dupPhone(s) { return String(s || '').replace(/\D/g, '').slice(-10); }
+  function dupCounts(accounts) {
+    const n = {}, p = {};
+    (accounts || []).forEach(function (a) {
+      const k = dupName(a.name), t = dupPhone(a.phone);
+      if (k) n[k] = (n[k] || 0) + 1;
+      if (t.length >= 8) p[t] = (p[t] || 0) + 1;
+    });
+    return { n: n, p: p };
+  }
+  /* v3.0.29: زر واتساب — رسالة جاهزة للخادم بأن هذا هو حسابه الفعّال المعتمد (يُفتح واتساب والمسؤول يضغط إرسال) */
+  function waNumber(phone) {
+    let d = String(phone || '').replace(/\D/g, '');
+    if (d.indexOf('00') === 0) d = d.slice(2);
+    else if (d.indexOf('0') === 0) d = '20' + d.slice(1);
+    return d.length >= 10 ? d : '';
+  }
+  function waActive(a) {
+    const num = waNumber(a.phone);
+    if (!num) { showToast('رقم التليفون غير صالح لواتساب.', 'error'); return; }
+    const msg = 'سلام ونعمة ' + (a.name || '') + '،\n' +
+      'هذا هو حسابك الفعّال المعتمد في تطبيق «الخدمة اليومية»:\n' +
+      'البريد الإلكتروني: ' + (a.email || '') + '\n' +
+      'من فضلك سجّل الدخول به دائمًا ولا تفتح حسابًا آخر، حتى لا يتكرر اسمك أو تضيع نتائجك.\n' +
+      'ربنا يبارك خدمتك 🙏';
+    window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg), '_blank', 'noopener');
+  }
   function decorate(user, accounts) {
     const box = $('owner-accounts-cards');
     if (!box || box.style.display === 'none' || !isStaffUser(user)) return;
+    const dc = dupCounts(accounts);
     box.querySelectorAll('.acc-card[data-uid]').forEach(function (card) {
       const a = (accounts || []).find(function (x) { return x.id === card.getAttribute('data-uid'); });
       if (!a) return;
       const can = a.id !== user.id && !(user.role === 'admin' && a.role === 'owner');
       const acts = card.querySelector('.acc-actions');
+      if (acts && a.id !== user.id && !acts.querySelector('[data-wa]')) {
+        const w = document.createElement('button');
+        w.type = 'button'; w.className = 'btn btn-outline btn-sm'; w.setAttribute('data-wa', '1');
+        w.textContent = '💬 واتساب: هذا حسابك الفعّال';
+        w.addEventListener('click', function () { waActive(a); });
+        acts.appendChild(w);
+      }
       if (acts && can && !acts.querySelector('[data-tp]')) {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'btn btn-outline btn-sm'; b.setAttribute('data-tp', '1');
         b.textContent = '🔑 كلمة مرور مؤقتة';
         b.addEventListener('click', function () { window.accTempPass(a.id, b); });
         acts.appendChild(b);
+      }
+      const metaD = card.querySelector('.acc-meta');
+      if (metaD && !metaD.querySelector('.acc-dup')) {
+        const nn = dc.n[dupName(a.name)] || 0, pp = dc.p[dupPhone(a.phone)] || 0;
+        const parts = [];
+        if (nn > 1) parts.push('اسم مطابق لـ ' + (nn - 1) + ' حساب آخر');
+        if (pp > 1) parts.push('رقم التليفون مسجّل لـ ' + (pp - 1) + ' حساب آخر');
+        if (parts.length) {
+          const sd = document.createElement('span');
+          sd.className = 'acc-dup'; sd.style.gridColumn = '1 / -1'; sd.style.color = 'var(--danger, #b45309)';
+          sd.textContent = '⚠ ' + parts.join(' · ');
+          metaD.appendChild(sd);
+        }
       }
       const meta = card.querySelector('.acc-meta');
       if (meta && a.mustChange && !meta.querySelector('.acc-temp')) {

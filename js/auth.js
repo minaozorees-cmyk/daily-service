@@ -96,7 +96,8 @@ const Auth = (function () {
     if (c === 'reauthentication_needed' || m.indexOf('reauthentication') !== -1) return 'سجّل الخروج ثم ادخل من جديد، وبعدها غيّر كلمة المرور.';
     if (c === 'email_not_confirmed') return 'البريد غير مؤكَّد في إعدادات الخادم. تواصل مع المسؤول.';
     if (c === 'over_request_rate_limit' || c === 'over_email_send_rate_limit' || r.status === 429) return 'محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.';
-    if (m.indexOf('database error') !== -1) return 'تعذّر إنشاء الحساب. راجع الاسم ورقم التليفون والمرحلة.';
+    if (m.indexOf('duplicate_phone') !== -1 || (c === '23505' && m.indexOf('phone') !== -1)) return 'رقم التليفون هذا مسجّل بالفعل لحساب آخر. سجّل الدخول بحسابك الأول، أو تواصل مع المسؤول.';
+    if (m.indexOf('database error') !== -1) return 'تعذّر إنشاء الحساب. راجع الاسم ورقم التليفون والمرحلة (وقد يكون الرقم مسجّلًا من قبل).';
     if (m.indexOf('forbidden') !== -1) return 'غير مصرح لك بهذا الإجراء.';
     if (m.indexOf('self_action') !== -1) return 'لا يمكنك تنفيذ هذا الإجراء على حسابك الشخصي.';
     if (m.indexOf('not_found') !== -1) return 'هذا الحساب لم يعد موجودًا.';
@@ -189,6 +190,9 @@ const Auth = (function () {
     return finishSignIn();
   }
   async function signup(f) {
+    /* v3.0.29: فحص مسبق لتكرار رقم التليفون (إن لم تُشغَّل SQL 37 بعد يُتجاهل الفحص ويكمل التسجيل) */
+    const pa = await Supa.request('POST', '/rest/v1/rpc/phone_available', { body: { p_phone: String(f.phone || '') } });
+    if (pa.ok && pa.data === false) return { ok: false, error: msgFor({ error: { message: 'duplicate_phone' } }) };
     const r = await Supa.request('POST', '/auth/v1/signup', {
       body: {
         email: String(f.email || '').trim().toLowerCase(),
