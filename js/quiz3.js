@@ -525,11 +525,20 @@
   function boardData() { return boardCid ? pastBoard : getStore('ds_v3_board', null); }
   window.q3BoardCol = function (v) { boardCol = v; renderBoard(); };
   let listFailed = false;   // v3.0.5: لو فشلت القائمة (27 لم يُشغَّل مثلًا) لا نعيد المحاولة مع كل رسم
+  let listForbiddenFor = ''; // v3.0.34: 403 = الحساب ليس مسؤولًا/مالكًا نشطًا في السيرفر؛ لا نعيد المحاولة ما دام الحساب/الدور كما هو
   async function loadContestList() {
-    if (listLoading || listFailed) return; listLoading = true;
+    if (listLoading || listFailed) return;
+    const u = me(); if (!u || (u.role !== 'admin' && u.role !== 'owner')) return;     // v3.0.34: نفس فحص الدور في باقي دوال الإدارة
+    const key = u.id + ':' + u.role; if (listForbiddenFor === key) return;
+    if (typeof Auth !== "undefined" && Auth.refreshBlocked && Auth.refreshBlocked()) return;           // v3.0.34: أثناء انتظار قاطع التجديد
+    listLoading = true;
     const r = await Sync.call('staff_contests_list', {});
     listLoading = false;
     if (r.ok && Array.isArray(r.data)) { contestList = r.data; renderBoard(); }
+    else if (r.code === 'FORBIDDEN') {
+      listForbiddenFor = key;                                                          // دائم: لا إعادة كل دقيقة
+      try { if (typeof Auth !== "undefined" && Auth.verify) Auth.verify(true); } catch (e) { /* يُحدَّث الدور من السيرفر فتختفي شاشات الإدارة */ }
+    }
     else { listFailed = true; setTimeout(() => { listFailed = false; }, 60000); }
   }
 
@@ -538,7 +547,9 @@
   const boardVisible = () => { const p = $('admin-sub-live'); return !!p && p.style.display !== 'none' && p.offsetParent !== null && !document.hidden; };
   async function boardFetch(force) {
     if (boardBusy || boardCid) return;                       // مسابقة سابقة: للعرض فقط
+    if (force && typeof Auth !== "undefined" && Auth.resume) Auth.resume(false);   // v3.0.34: التحديث اليدوي يستأنف المحاولات
     if (!force && !boardVisible()) return;
+    if (typeof Auth !== "undefined" && Auth.refreshBlocked && Auth.refreshBlocked()) return;   // v3.0.34: لا نطلب أثناء انتظار قاطع تجديد الجلسة
     const u = me(); if (!u || (u.role !== 'admin' && u.role !== 'owner')) return;
     boardBusy = true;
     try {

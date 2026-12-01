@@ -24,6 +24,7 @@ const Auth = (function () {
   let remember = true;
   let accounts = [];      // قائمة الحسابات (للمسؤول والمالك فقط)
   let refreshing = null;
+  let rfFails = 0, rfNextAt = 0, rfPaused = false;   // v3.0.34: حالة قاطع تجديد التوكن
   let lastVerify = 0;
   const on = { forced: null, changed: null };
 
@@ -50,7 +51,7 @@ const Auth = (function () {
       try { sessionStorage.removeItem(k); } catch (e) {}
     });
   }
-  function resetState() { sess = null; me = null; accounts = []; clearStore(); }
+  function resetState() { sess = null; me = null; accounts = []; clearStore(); rfFails = 0; rfNextAt = 0; rfPaused = false; try { localStorage.removeItem('ds_v2_auth_failsince'); } catch (e) {} try { const b = document.getElementById('net-banner'); if (b && b.parentNode) b.parentNode.removeChild(b); } catch (e) {} }
 
   /* ---------- تحويلات ---------- */
   function mapProfile(p) {
@@ -108,17 +109,82 @@ const Auth = (function () {
     return fallback || 'حدث خطأ غير متوقع. حاول مرة أخرى.';
   }
 
-  /* ---------- تجديد الجلسة ---------- */
+  /* ---------- تجديد الجلسة ----------
+     v3.0.34: قاطع دائرة (Circuit Breaker) لتجديد التوكن.
+     - فشل الشبكة/المهلة لا يعني أن الجلسة انتهت: لا نُخرج المستخدم ولا نمسح الطابور؛ ننتظر 1ث ثم 2 ثم 4 ثم 8… (حد أقصى 60ث)
+       وخلال الانتظار نرجع «offline» فورًا بلا أي طلب شبكة.
+     - بعد 5 فشلات متتالية نتوقف عن المحاولة التلقائية حتى: حدث online أو عودة التطبيق للواجهة أو «إعادة المحاولة» اليدوية.
+     - الخروج فقط لو رفض Supabase التوكن صراحة (4xx غير 429)، أو استمر الفشل المتواصل أكثر من 7 أيام (ينتهي التوكن في سوبابيز أصلًا). */
+  const RF_MAX_FAILS = 5, RF_BASE_MS = 1000, RF_MAX_MS = 60000, RF_LOGOUT_MS = 7 * 24 * 3600 * 1000;
+  const RF_FAIL_KEY = 'ds_v2_auth_failsince';
+  function rfFailSince(set) {
+    try {
+      if (set === null) { localStorage.removeItem(RF_FAIL_KEY); return 0; }
+      if (set) { const o = Number(localStorage.getItem(RF_FAIL_KEY)) || 0; if (!o) localStorage.setItem(RF_FAIL_KEY, String(set)); return o || set; }
+      return Number(localStorage.getItem(RF_FAIL_KEY)) || 0;
+    } catch (e) { return 0; }
+  }
+  /* هل التجديد معطَّل الآن؟ (انتظار أو توقف) */
+  function refreshBlocked() { return rfPaused || Date.now() < rfNextAt; }
+  /* يتجاهل التوكن الصالح: لا يهم الحجب لو لا حاجة للتجديد */
+  function needsRefresh() { return !!sess && !(sess.expires_at - 60 > Date.now() / 1000); }
+  function netBanner() {
+    if (typeof document === 'undefined' || !document.body || !document.createElement) return;
+    let el = document.getElementById && document.getElementById('net-banner');
+    if (rfFails < 1) { if (el && el.parentNode) el.parentNode.removeChild(el); return; }
+    if (!el) {
+      el = document.createElement('div'); el.id = 'net-banner'; el.setAttribute('role', 'status');
+      el.innerHTML = '<span></span><button type="button" id="net-banner-retry">إعادة المحاولة</button>';
+      document.body.appendChild(el);
+      const b = el.querySelector('button'); if (b) b.onclick = function () { resume(true); };
+    }
+    const t = el.querySelector('span');
+    let pend = 0; try { pend = (typeof Sync !== 'undefined' && Sync.pendingCount) ? Sync.pendingCount() : 0; } catch (e) { pend = 0; }
+    const pt = pend ? ' معلّق: ' + pend + ' (محفوظ على جهازك).' : '';
+    if (t) t.textContent = (rfPaused ? 'الاتصال ضعيف، أوقفنا المحاولة التلقائية مؤقتًا. بياناتك محفوظة وستُرسَل عند رجوع النت.' : 'الاتصال ضعيف، سنعيد المحاولة تلقائيًا عند رجوع النت.') + pt;
+  }
+  function rfOk() { rfFails = 0; rfNextAt = 0; rfPaused = false; rfFailSince(null); netBanner(); }
+  function rfFail() {
+    rfFails++;
+    rfFailSince(Date.now());
+    if (rfFails >= RF_MAX_FAILS) { rfPaused = true; rfNextAt = 0; }
+    else rfNextAt = Date.now() + Math.min(RF_BASE_MS * Math.pow(2, rfFails - 1), RF_MAX_MS);
+    netBanner();
+  }
+  /* يستأنف المحاولات (online / عودة للواجهة / يدوي). لا يمسح مدّة «بداية الفشل» حتى ينجح التجديد فعلًا */
+  function resume(tryNow) {
+    if (!rfFails && !rfPaused && !rfNextAt) return;
+    rfFails = 0; rfNextAt = 0; rfPaused = false;
+    if (tryNow && sess) { refresh().then(function (r) { if (r && r.ok && on.changed) on.changed(); }); }
+  }
   function refresh() {
     if (!sess || !sess.refresh_token) return Promise.resolve({ ok: false, auth: true });
     if (refreshing) return refreshing;
+    if (refreshBlocked()) return Promise.resolve({ ok: false, offline: true, cooling: true });
     refreshing = (async function () {
       const r = await Supa.request('POST', '/auth/v1/token?grant_type=refresh_token', { body: { refresh_token: sess.refresh_token } });
-      if (r.ok && r.data && r.data.access_token) { setSession(r.data); persist(); return { ok: true }; }
-      if (r.offline || r.config) return { ok: false, offline: true };
-      return { ok: false, auth: r.status >= 400 && r.status < 500 && r.status !== 429 };
+      if (r.ok && r.data && r.data.access_token) { setSession(r.data); persist(); rfOk(); return { ok: true }; }
+      if (r.config) return { ok: false, offline: true };
+      /* رفض صريح من Supabase (التوكن مرفوض/ملغى): خروج مشروع */
+      if (!r.offline && r.status >= 400 && r.status < 500 && r.status !== 429 && r.status !== 408) { rfOk(); return { ok: false, auth: true }; }
+      /* غير ذلك (مهلة/شبكة/429/5xx): فشل مؤقت */
+      rfFail();
+      const since = rfFailSince();
+      if (since && Date.now() - since > RF_LOGOUT_MS) { rfOk(); return { ok: false, auth: true, expired: true }; }
+      return { ok: false, offline: true };
     })().then(function (x) { refreshing = null; return x; });
     return refreshing;
+  }
+  /* v3.0.34: فحص يدوي لحالة الجلسة (زر «فحص الاتصال»): يستأنف القاطع ويجرّب التجديد فعليًا لو لزم.
+     state: none | valid | renewed | offline | rejected (الرفض الصريح فقط يُخرج المستخدم) */
+  async function checkSession() {
+    if (!sess) return { ok: false, state: 'none' };
+    resume(false);
+    if (!needsRefresh()) return { ok: true, state: 'valid' };
+    const r = await refresh();
+    if (r.ok) return { ok: true, state: 'renewed' };
+    if (r.auth) { forceLogout('انتهت الجلسة، برجاء تسجيل الدخول مرة أخرى.'); return { ok: false, state: 'rejected' }; }
+    return { ok: false, state: 'offline' };
   }
   async function ensureFresh() {
     if (!sess) return { ok: false, auth: true };
@@ -135,14 +201,15 @@ const Auth = (function () {
   async function call(fn) {
     const f = await ensureFresh();
     if (!f.ok) {
-      if (f.auth) { forceLogout('انتهت الجلسة. سجّل الدخول من جديد.'); return { ok: false, authLost: true, status: 401, error: {} }; }
+      if (f.auth) { forceLogout('انتهت الجلسة، برجاء تسجيل الدخول مرة أخرى.'); return { ok: false, authLost: true, status: 401, error: {} }; }
       return { ok: false, offline: true, status: 0, error: {} };
     }
     let r = await fn(sess.access_token);
     if (!r.ok && r.status === 401) {
       const f2 = await refresh();
       if (f2.ok) r = await fn(sess.access_token);
-      else if (f2.auth) { forceLogout('انتهت الجلسة. سجّل الدخول من جديد.'); return { ok: false, authLost: true, status: 401, error: {} }; }
+      else if (f2.auth) { forceLogout('انتهت الجلسة، برجاء تسجيل الدخول مرة أخرى.'); return { ok: false, authLost: true, status: 401, error: {} }; }
+      else return { ok: false, offline: true, status: 0, error: {} };   // v3.0.34: فشل شبكي في التجديد ليس رفضًا نهائيًا (لا يُسقط عمليات الطابور)
     }
     return r;
   }
@@ -267,9 +334,9 @@ const Auth = (function () {
     return { ok: true, changed: changed };
   }
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible' && sess) verify(false);
+    if (document.visibilityState === 'visible' && sess) { resume(false); verify(false); }
   });
-  window.addEventListener('online', function () { if (sess) verify(true); });
+  window.addEventListener('online', function () { if (sess) { resume(false); verify(true); } });
 
   /* ---------- الحسابات والإجراءات ---------- */
   async function loadAccounts() {
@@ -336,6 +403,9 @@ const Auth = (function () {
     signup: signup,
     logout: logout,
     verify: verify,
+    resume: resume,
+    checkSession: checkSession,
+    refreshBlocked: function () { return refreshBlocked() && needsRefresh(); },
     getUser: function () { return me; },
     getAccounts: function () { return accounts; },
     loadAccounts: loadAccounts,

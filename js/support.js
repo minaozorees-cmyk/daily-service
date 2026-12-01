@@ -96,7 +96,7 @@
   const UPLOAD_STATUS = function (s) { return s >= 500 || s === 429 || s === 408 || s === 401 || s === 403; };
   let lastOff = 0;
   function onReq(method, path, r, ms) {
-    if (/support_log_add|support_report|staff_support_list|owner_support_clear/.test(String(path))) return;
+    if (/support_log_add|support_report|staff_support_list|owner_support_clear|\/auth\/v1\/health/.test(String(path))) return;
     if (!r || r.config) return;
     const n = reqName(method, path);
     if (r.ok) {
@@ -278,6 +278,53 @@
     const out = prevSwitch.apply(this, arguments);
     try { if (panel === 'support') window.supportLoad(true); } catch (e) { /* */ }
     return out;
+  };
+
+  /* ---------- v3.0.34: فحص الاتصال اليدوي (الإعدادات ← «افحص الاتصال الآن») ----------
+     يدوي فقط (لا حمل إضافي)، وفحص واحد كل ٥ ثوانٍ كحد أدنى. يعرض: الإنترنت · السيرفر · الجلسة · الطابور،
+     وزر «أرسل الآن» لو في عمليات معلّقة. النتيجة تُسجَّل كحدث محلي فتظهر في «إرسال تقرير للمالك». */
+  let ckAt = 0, ckBusy = false;
+  const ckRow = (ok, label, detail) => '<div class="ck-row ck-' + (ok ? 'ok' : 'bad') + '"><span aria-hidden="true">' + (ok ? '✅' : '⚠️') + '</span><b>' + label + '</b><em>' + detail + '</em></div>';
+  const pendingN = () => { try { return (typeof Sync !== 'undefined' && Sync.pendingCount) ? Sync.pendingCount() : 0; } catch (e) { return 0; } };
+  async function connRun(force) {
+    const box = $('conn-result'), btn = $('conn-btn');
+    if (!box || ckBusy || !me()) return;
+    if (!force && Date.now() - ckAt < 5000) { if (typeof showToast === 'function') showToast('انتظر لحظات ثم افحص مرة أخرى.', 'warning'); return; }
+    ckAt = Date.now(); ckBusy = true; if (btn) btn.disabled = true;
+    box.innerHTML = '<p class="json-hint">جارٍ الفحص…</p>';
+    const rows = [], sum = [];
+    try {
+      const on = (typeof navigator === 'undefined') || navigator.onLine !== false;
+      rows.push(ckRow(on, 'الإنترنت', on ? 'الجهاز متصل بشبكة' : 'الجهاز غير متصل (وضع الطيران أو بلا شبكة)')); sum.push('net=' + (on ? 'ok' : 'off'));
+      let srvOk = false;
+      if (on) {
+        const t0 = Date.now(), r = await Supa.request('GET', '/auth/v1/health', { timeout: 8000 }), ms = Date.now() - t0;
+        srvOk = !!r && !r.offline && !r.config && (r.ok || Number(r.status) > 0);
+        rows.push(ckRow(srvOk, 'السيرفر', srvOk ? 'يرد خلال ' + (ms < 1000 ? ms + ' مللي ثانية' : (ms / 1000).toFixed(1) + ' ثانية') : 'لا يرد (انتهت مهلة ٨ ثوانٍ). الشبكة ضعيفة أو السيرفر بطيء.'));
+        sum.push('srv=' + (srvOk ? ms + 'ms' : 'down'));
+      } else { rows.push(ckRow(false, 'السيرفر', 'لم يُفحص لعدم وجود اتصال')); sum.push('srv=skip'); }
+      let sessOk = false;
+      if (srvOk) {
+        const s = await Auth.checkSession(); sessOk = s.ok;
+        const txt = { valid: 'الجلسة سليمة', renewed: 'تم تجديد الجلسة', offline: 'تعذّر تجديد الجلسة الآن (ستُعاد المحاولة تلقائيًا)', rejected: 'انتهت الجلسة', none: 'لا توجد جلسة' }[s.state] || s.state;
+        rows.push(ckRow(s.ok, 'الجلسة', txt)); sum.push('sess=' + s.state);
+        if (s.state === 'rejected') return;     // تم تسجيل الخروج برسالة واضحة
+      } else { rows.push(ckRow(false, 'الجلسة', 'لم تُفحص')); sum.push('sess=skip'); }
+      const n = pendingN();
+      rows.push(ckRow(n === 0, 'الإجابات والعمليات', n === 0 ? 'لا شيء معلّق، كل شيء وصل' : n + ' عملية محفوظة على جهازك وتنتظر الإرسال')); sum.push('pend=' + n);
+      const act = (n > 0 && srvOk && sessOk) ? '<button type="button" class="btn btn-outline btn-sm" id="conn-flush" onclick="connFlush()">📤 أرسل الآن</button>' : '';
+      const all = on && srvOk && sessOk && n === 0;
+      box.innerHTML = rows.join('') + '<p class="json-hint" style="margin:6px 0;">' + (all ? 'الاتصال سليم ✅' : (!on || !srvOk ? 'لا تقلق: ما أجبت عنه محفوظ على جهازك وسيُرسل تلقائيًا عند رجوع الاتصال.' : 'اضغط «أرسل الآن» لإرسال ما تبقّى.')) + '</p>' + act;
+      addLocal('ev', 'conn-check', null, sum.join(' '));
+    } catch (e) {
+      box.innerHTML = '<p class="json-hint" style="color:var(--danger,#c0392b)">تعذّر إجراء الفحص. حاول مرة أخرى.</p>';
+    } finally { ckBusy = false; if (btn) btn.disabled = false; }
+  }
+  window.connCheck = function () { return connRun(false); };
+  window.connFlush = async function () {
+    const b = $('conn-flush'); if (b) b.disabled = true;
+    try { if (Auth.resume) Auth.resume(false); if (typeof Sync !== 'undefined' && Sync.flush) await Sync.flush(); } catch (e) { /* يُعاد الفحص ويُظهر الحالة */ }
+    ckBusy = false; await connRun(true);
   };
 
   /* واجهة صغيرة لباقي الملفات: Support.note('اسم','نص') يسجّل حدثًا محليًا يظهر في التقارير */
