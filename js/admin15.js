@@ -166,12 +166,24 @@
           <button type="button" class="btn btn-outline btn-sm" onclick="accCancel()">إلغاء</button>
         </div>
       </div>` : '';
+    /* v3.0.33: شريط أزرار سفلي بأزرار متساوية وأيقونات (الدور وواتساب وكلمة المرور المؤقتة في .acc-extra فوقه) */
+    const bar = (canEdit || canAct) ? `<div class="acc-actions acc-bar">
+          ${canEdit ? `<button type="button" class="acc-b acc-b-edit" onclick="accEdit(${jsArg(a.id)})"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg><span>تعديل البيانات</span></button>` : ''}
+          ${canAct ? `<button type="button" class="acc-b acc-b-toggle ${a.active ? '' : 'on'}" onclick="setAccountStatus(${jsArg(a.id)}, ${jsArg(a.active ? 'disabled' : 'active')})">${a.active ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M6.3 6.3l11.4 11.4"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>'}<span>${a.active ? 'تعطيل' : 'تفعيل'}</span></button>` : ''}
+        </div>` : '';
+    /* v3.0.33: «حذف» بعيد عن «تعديل»: داخل قائمة ⋮ في ركن الكارت */
+    const kebab = canAct ? `<button type="button" class="acc-kebab" aria-label="المزيد" aria-haspopup="menu" aria-expanded="false" onclick="accMenuToggle(this)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg></button>` : '';
+    const kmenu = canAct ? `<div class="acc-menu" role="menu" hidden><button type="button" role="menuitem" class="acc-menu-del" onclick="accMenuCloseAll(); deleteAccountById(${jsArg(a.id)})"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></svg><span>حذف الحساب</span></button></div>` : '';
     return `
       <div class="acc-card" data-uid="${escapeHtml(a.id)}">
         <div class="acc-card-head">
-          <span class="acc-name">${escapeHtml(a.name)} <span class="role-badge ${roleClass(a.role)}" style="font-size:0.72rem;">${escapeHtml(roleLabel(a.role))}</span></span>
-          ${a.active ? '<span class="badge badge-green">نشط</span>' : '<span class="badge badge-red">معطل</span>'}
+          <span class="acc-name" title="${escapeHtml(a.name)}"><span class="acc-name-t">${escapeHtml(a.name)}</span> <span class="role-badge ${roleClass(a.role)}" style="font-size:0.72rem;">${escapeHtml(roleLabel(a.role))}</span></span>
+          <span class="acc-head-end">
+            ${a.active ? '<span class="badge badge-green">نشط</span>' : '<span class="badge badge-red">معطل</span>'}
+            ${kebab}
+          </span>
         </div>
+        ${kmenu}
         <div class="acc-meta">
           <span>المرحلة: <b>${escapeHtml(a.stage || '—')}</b></span>
           <span>التليفون: <b class="acc-ltr">${escapeHtml(a.phone || '—')}</b></span>
@@ -179,14 +191,9 @@
           <span style="grid-column:1 / -1;">آخر دخول: <b>${escapeHtml(fmtLastLogin(a.lastLogin))}</b></span>
           <span style="grid-column:1 / -1;">التطبيق: <b>${escapeHtml(installLabel(a))}</b></span>
         </div>
-        <div class="acc-actions">
-          ${canEdit ? `<button type="button" class="btn btn-outline btn-sm" onclick="accEdit(${jsArg(a.id)})">✏️ تعديل البيانات</button>` : ''}
-          ${canAct ? `
-            <button type="button" class="btn btn-outline btn-sm" onclick="setAccountStatus(${jsArg(a.id)}, ${jsArg(a.active ? 'disabled' : 'active')})">${a.active ? 'تعطيل' : 'تفعيل'}</button>
-            <button type="button" class="btn btn-danger btn-sm" onclick="deleteAccountById(${jsArg(a.id)})">حذف</button>
-            ${roleSelect}` : ''}
-        </div>
+        <div class="acc-extra">${roleSelect}</div>
         ${edit}
+        ${bar}
       </div>`;
   }
 
@@ -196,6 +203,21 @@
     if (a.installMode === 'browser') return '🌐 يفتحه من المتصفح فقط';
     return 'لم يُسجَّل بعد';
   }
+  /* v3.0.33: قائمة ⋮ (واحدة مفتوحة في كل مرة؛ تُغلق بالضغط خارجها أو Esc) */
+  window.accMenuCloseAll = function () {
+    document.querySelectorAll('.acc-card .acc-menu').forEach(function (m) { m.hidden = true; });
+    document.querySelectorAll('.acc-kebab[aria-expanded="true"]').forEach(function (k) { k.setAttribute('aria-expanded', 'false'); });
+  };
+  window.accMenuToggle = function (btn) {
+    const card = btn.closest('.acc-card'), m = card && card.querySelector('.acc-menu');
+    if (!m) return;
+    const wasHidden = m.hidden;
+    window.accMenuCloseAll();
+    if (wasHidden) { m.hidden = false; btn.setAttribute('aria-expanded', 'true'); }
+  };
+  document.addEventListener('click', function (e) { if (!e.target.closest('.acc-kebab, .acc-menu')) window.accMenuCloseAll(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') window.accMenuCloseAll(); });
+
   window.renderAccountsTable = function (user, accounts) {
     const box = $('owner-accounts-cards');
     if (!box) return origRenderAccounts(user, accounts);

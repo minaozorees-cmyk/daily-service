@@ -103,7 +103,7 @@
       const a = (accounts || []).find(function (x) { return x.id === card.getAttribute('data-uid'); });
       if (!a) return;
       const can = a.id !== user.id && !(user.role === 'admin' && a.role === 'owner');
-      const acts = card.querySelector('.acc-actions');
+      const acts = card.querySelector('.acc-extra') || card.querySelector('.acc-actions');   // v3.0.33: الأزرار الإضافية فوق الشريط السفلي
       if (acts && a.id !== user.id && !acts.querySelector('[data-wa]')) {
         const w = document.createElement('button');
         w.type = 'button'; w.className = 'btn btn-outline btn-sm'; w.setAttribute('data-wa', '1');
