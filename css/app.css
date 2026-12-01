@@ -2549,3 +2549,33 @@
   font: inherit; font-size: 0.82rem; font-weight: 700; color: var(--text-muted); cursor: pointer;
 }
 @media (prefers-reduced-motion: reduce) { .ob-spot { transition: none; } }
+/* v3.0.33: شريط أزرار كارت الحساب (أقراص ملوّنة متساوية) */
+.acc-card { overflow: hidden; }
+.acc-extra { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.acc-extra:empty { display: none; }
+.acc-extra > * { flex: 1 1 auto; }
+.acc-extra .btn-sm { padding: 6px 10px; font-size: 0.76rem; }
+.acc-extra [data-wa] { background: var(--success-soft); color: var(--success); border-color: transparent; }
+.acc-bar { display: flex; flex-wrap: nowrap; gap: 8px; margin: 12px -12px -12px; padding: 10px 12px; border-top: 1px solid var(--border); background: var(--surface); }
+.acc-b { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 44px; padding: 6px 4px; font: inherit; font-size: 0.78rem; font-weight: 700; border: 0; border-radius: 11px; cursor: pointer; white-space: nowrap; }
+.acc-b svg { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.acc-b:active { transform: scale(0.97); }
+.acc-b-edit { background: var(--primary-soft); color: var(--primary); }
+.acc-b-toggle { background: var(--warning-soft); color: var(--warning); }
+.acc-b-toggle.on { background: var(--success-soft); color: var(--success); }
+.acc-extra .btn-sm, .acc-extra select { min-height: 44px; }
+/* الاسم الطويل: سطران كحدّ أقصى ثم «…» (والاسم الكامل في title) */
+.acc-card { position: relative; }
+.acc-card-head { flex-wrap: nowrap; }
+.acc-name { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.acc-name-t { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.acc-name .role-badge { flex: none; }
+.acc-head-end { display: flex; align-items: center; gap: 4px; flex: none; }
+/* قائمة ⋮ والحذف */
+.acc-kebab { width: 44px; height: 44px; margin-block: -8px; margin-inline-end: -8px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 12px; background: transparent; color: var(--text-muted); cursor: pointer; }
+.acc-kebab svg { width: 20px; height: 20px; fill: currentColor; }
+.acc-kebab:active, .acc-kebab[aria-expanded="true"] { background: var(--primary-soft); color: var(--primary); }
+.acc-menu { position: absolute; top: 52px; inset-inline-end: 10px; z-index: 5; min-width: 170px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.acc-menu[hidden] { display: none; }
+.acc-menu-del { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; font: inherit; font-size: 0.84rem; font-weight: 700; border: 0; border-radius: 9px; background: var(--danger-soft); color: var(--danger); cursor: pointer; }
+.acc-menu-del svg { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
