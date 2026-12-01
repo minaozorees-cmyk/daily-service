@@ -177,6 +177,7 @@
           <span>التليفون: <b class="acc-ltr">${escapeHtml(a.phone || '—')}</b></span>
           <span style="grid-column:1 / -1;">الإيميل: <b class="acc-ltr">${escapeHtml(a.email || '—')}</b></span>
           <span style="grid-column:1 / -1;">آخر دخول: <b>${escapeHtml(fmtLastLogin(a.lastLogin))}</b></span>
+          <span style="grid-column:1 / -1;">التطبيق: <b>${escapeHtml(installLabel(a))}</b></span>
         </div>
         <div class="acc-actions">
           ${canEdit ? `<button type="button" class="btn btn-outline btn-sm" onclick="accEdit(${jsArg(a.id)})">✏️ تعديل البيانات</button>` : ''}
@@ -189,6 +190,12 @@
       </div>`;
   }
 
+  /* v3.0.32: حالة تثبيت التطبيق من بلاغ جهاز الحساب نفسه */
+  function installLabel(a) {
+    if (a.installPwaAt) return '📲 مثبّت · آخر فتح كتطبيق: ' + fmtLastLogin(a.installPwaAt) + (a.installMode === 'browser' ? ' (وآخر دخول من المتصفح)' : '');
+    if (a.installMode === 'browser') return '🌐 يفتحه من المتصفح فقط';
+    return 'لم يُسجَّل بعد';
+  }
   window.renderAccountsTable = function (user, accounts) {
     const box = $('owner-accounts-cards');
     if (!box) return origRenderAccounts(user, accounts);
@@ -199,7 +206,9 @@
     if (editingId && box.querySelector('.acc-edit')) return;   // لا نهدم نموذجًا قيد التعديل بسبب تحديث المزامنة
     const q = norm(accQuery).trim();
     const list = (accounts || []).filter((a) => !q || norm(a.name).indexOf(q) !== -1);
-    box.innerHTML = list.length ? list.map((a) => accCard(a, user)).join('')
+    const act = (accounts || []).filter((a) => a.active), inst = act.filter((a) => a.installPwaAt).length;
+    const sum = act.length ? `<div class="json-hint" style="text-align:center; padding:8px;">📲 ثبّتوا التطبيق: <b>${inst}</b> من <b>${act.length}</b> حسابًا نشطًا</div>` : '';
+    box.innerHTML = list.length ? sum + list.map((a) => accCard(a, user)).join('')
       : '<div class="json-hint" style="text-align:center; padding:14px;">لا توجد حسابات لعرضها.</div>';
   };
   const redrawAccounts = () => window.renderAccountsTable(getCurrentUser(), getAccounts());

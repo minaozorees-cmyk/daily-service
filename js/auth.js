@@ -67,7 +67,9 @@ const Auth = (function () {
       active: p.status === 'active',
       lastLogin: p.last_login_at || null,
       createdAt: p.created_at || null,
-      mustChange: !!p.must_change_password   // v2.0.6: عليه كلمة مرور مؤقتة لم يغيّرها بعد
+      mustChange: !!p.must_change_password,  // v2.0.6: عليه كلمة مرور مؤقتة لم يغيّرها بعد
+      installMode: p.install_mode || null,       // v3.0.32: standalone | browser (آخر بلاغ)
+      installPwaAt: p.install_pwa_at || null     // v3.0.32: آخر فتح كتطبيق مثبّت
     };
   }
   function setSession(d) {
@@ -153,6 +155,27 @@ const Auth = (function () {
     return call(function (t) { return Supa.request('POST', '/functions/v1/' + name, { token: t, body: body || {}, timeout: timeoutMs }); });
   }
 
+  /* v3.0.32: نُبلغ السيرفر هل الجهاز فاتح التطبيق مثبّتًا (standalone) أم من المتصفح؛ بلا أي أثر إن لم يُشغَّل SQL 38 */
+  function installMode() {
+    try {
+      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return 'standalone';
+      if (window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches) return 'standalone';
+      if (window.navigator && window.navigator.standalone === true) return 'standalone';
+    } catch (e) { /* لا يهم */ }
+    return 'browser';
+  }
+  function reportInstall() {
+    if (!me) return;
+    try {
+      const mode = installMode(), k = 'ds_v2_inst_' + me.id;
+      const last = JSON.parse(localStorage.getItem(k) || 'null');
+      if (last && last.m === mode && Date.now() - last.t < 6 * 3600 * 1000) return;   // لا نكرر خلال 6 ساعات
+      rpc('report_install', { p_mode: mode }).then(function (r) {
+        if (r && r.ok) { try { localStorage.setItem(k, JSON.stringify({ m: mode, t: Date.now() })); } catch (e) { /* لا يهم */ } }
+      });
+    } catch (e) { /* اختياري */ }
+  }
+
   /* ---------- الدخول والتسجيل ---------- */
   async function finishSignIn() {
     const tok = sess.access_token;
@@ -171,6 +194,7 @@ const Auth = (function () {
     rpc('touch_login', {}).then(function (t) {
       if (t.ok && t.data && t.data.last_login_at && me) { me.lastLogin = t.data.last_login_at; persist(); }
     });
+    reportInstall();
     lastVerify = Date.now();
     return { ok: true, user: me };
   }
@@ -238,6 +262,7 @@ const Auth = (function () {
     if (!p.active) return forceLogout('تم تعطيل هذا الحساب. تواصل مع المسؤول.');
     const changed = me.role !== p.role || me.name !== p.name || me.stageCode !== p.stageCode;
     me = p; persist();
+    reportInstall();
     if (changed && on.changed) on.changed();
     return { ok: true, changed: changed };
   }
