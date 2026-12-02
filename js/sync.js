@@ -278,10 +278,18 @@ const Sync = (function () {
     if (!d || typeof d !== 'object') return true;
     const prev = lget(KEYS.plan13, null);
     /* tomorrow: خطة بكرة (للتحميل المسبق أوفلاين؛ لا تُعرض قبل يومها). لو الرد القديم بلا tomorrow نُبقي المحفوظ لنفس اليوم */
-    const tomorrow = d.tomorrow !== undefined ? (d.tomorrow || null) : ((prev && prev.day === (d.today || null) && prev.tomorrow) || null);
-    const rec = { day: d.today || null, next: d.next_day || null, plan: d.plan || null, tomorrow: tomorrow, at: Date.now() };
+    /* v3.0.36: ahead = خطط الأيام القادمة [{day, plan|null}] (حتى ٣ أيام) فيعمل الأوفلاين لعدة أيام لا يومًا واحدًا.
+       رد SQL 39 (بلا ahead) نبني منه يوم بكرة فقط؛ ورد plan_get_today (بلا tomorrow) نُبقي المحفوظ لنفس اليوم. */
+    const addDay = function (iso, n) { const t = new Date(iso + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+    let ahead;
+    if (Array.isArray(d.ahead)) ahead = d.ahead.filter(function (x) { return x && typeof x.day === 'string'; }).map(function (x) { return { day: x.day, plan: x.plan || null }; });
+    else if (d.tomorrow !== undefined && d.today) ahead = [{ day: d.tomorrow ? d.tomorrow.day : addDay(d.today, 1), plan: d.tomorrow || null }];
+    else ahead = (prev && prev.day === (d.today || null) && Array.isArray(prev.ahead)) ? prev.ahead : [];
+    const first = ahead.length ? ahead[0] : null;
+    const tomorrow = first ? first.plan : ((prev && prev.day === (d.today || null) && prev.tomorrow) || null);
+    const rec = { day: d.today || null, next: d.next_day || null, plan: d.plan || null, tomorrow: tomorrow, ahead: ahead, at: Date.now() };
     // نقارن بدون الطابع الزمني حتى لا نُعيد الرسم بلا داعٍ
-    if (!prev || prev.day !== rec.day || prev.next !== rec.next || JSON.stringify(prev.plan) !== JSON.stringify(rec.plan) || JSON.stringify(prev.tomorrow || null) !== JSON.stringify(rec.tomorrow)) {
+    if (!prev || prev.day !== rec.day || prev.next !== rec.next || JSON.stringify(prev.plan) !== JSON.stringify(rec.plan) || JSON.stringify(prev.tomorrow || null) !== JSON.stringify(rec.tomorrow) || JSON.stringify(prev.ahead || null) !== JSON.stringify(rec.ahead)) {
       lset(KEYS.plan13, rec); changed.add('config');
     } else { lset(KEYS.plan13, rec); }
     return true;

@@ -437,11 +437,26 @@ function planView(p) {
   };
 }
 
+/* v3.0.36: قائمة الأيام القادمة المحفوظة [{day, plan|null}] — من rec.ahead، أو من rec.tomorrow فقط في سجل v3.0.35 القديم */
+function aheadList(rec) {
+  const list = rec && Array.isArray(rec.ahead) ? rec.ahead.slice() : [];
+  if (rec && rec.tomorrow && rec.tomorrow.day && !list.some(x => x.day === rec.tomorrow.day)) list.push({ day: rec.tomorrow.day, plan: rec.tomorrow });
+  return list;
+}
+
 /* حالة خطة اليوم: ok (توجد) | none (لا توجد لليوم) | stale (لم تُحمَّل خطة هذا اليوم بعد — مثلًا الجهاز أوفلاين منذ أمس) */
 function todayPlanState() {
   const rec = getStore(STORE.plan13, null), today = todayIso();
-  /* v3.0.35: جهاز أوفلاين دخل يومًا جديدًا — خطة «بكرة» المحمَّلة مسبقًا (plan_get_ahead) تصبح خطة اليوم */
-  if (rec && rec.day !== today && rec.tomorrow && rec.tomorrow.day === today) return { state: 'ok', plan: planView(rec.tomorrow) };
+  /* v3.0.35/36: جهاز أوفلاين دخل يومًا جديدًا (أو أكثر) — خطط الأيام القادمة المحمَّلة مسبقًا (plan_get_ahead) تصبح خطة اليوم.
+     يوم محمَّل بلا خطة ⇒ «لا توجد خطة اليوم» (وليس «غير محمَّلة»). */
+  if (rec && rec.day !== today) {
+    const list = aheadList(rec), hit = list.filter(x => x.day === today)[0];
+    if (hit) {
+      if (hit.plan) return { state: 'ok', plan: planView(hit.plan) };
+      const later = list.filter(x => x.plan && x.day > today).map(x => x.day).sort()[0] || (rec.next && rec.next > today ? rec.next : null);
+      return { state: 'none', next: later || null };
+    }
+  }
   if (!rec || rec.day !== today) return { state: 'stale' };
   if (!rec.plan) return { state: 'none', next: rec.next || null };
   return { state: 'ok', plan: planView(rec.plan) };
@@ -2411,7 +2426,7 @@ async function prefetchOffline(force) {
   const rec = getStore(STORE.plan13, null);
   if (!rec || rec.day !== todayIso()) return;
   const ids = new Set(['agpeya']);
-  [rec.plan, rec.tomorrow].forEach(p => { if (p && p.book_id) ids.add(p.book_id); });
+  [rec.plan, rec.tomorrow].concat(aheadList(rec).map(x => x.plan)).forEach(p => { if (p && p.book_id) ids.add(p.book_id); });
   const sig = todayIso() + '|' + Array.from(ids).sort().join(',');
   if (!force && sig === prefetchSig && Date.now() - prefetchAt < 6 * 3600 * 1000) return;
   prefetchBusy = true;
