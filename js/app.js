@@ -2424,9 +2424,13 @@ async function prefetchOffline(force) {
   if (!user || prefetchBusy || document.hidden || navigator.onLine === false) return;
   if ('serviceWorker' in navigator && !navigator.serviceWorker.controller) return;   // قبل أن يتحكم الـSW لن يُخزَّن شيء في الكاش: ننتظر
   const rec = getStore(STORE.plan13, null);
-  if (!rec || rec.day !== todayIso()) return;
-  const ids = new Set(['agpeya']);
-  [rec.plan, rec.tomorrow].concat(aheadList(rec).map(x => x.plan)).forEach(p => { if (p && p.book_id) ids.add(p.book_id); });
+  const planOk = !!rec && rec.day === todayIso();
+  const ids = new Set(['agpeya']), planIds = new Set();
+  if (planOk) [rec.plan, rec.tomorrow].concat(aheadList(rec).map(x => x.plan)).forEach(p => { if (p && p.book_id) { ids.add(p.book_id); planIds.add(p.book_id); } });
+  /* v3.0.37: أسفار المسابقة الحالية المحفوظة على الجهاز (نص الإصحاح قبل الأسئلة) تُحمَّل مسبقًا أيضًا */
+  const qc = getStore(STORE.contest, null);
+  if (qc && !Array.isArray(qc) && qc.v === 3 && Array.isArray(qc.chapters)) qc.chapters.forEach(ch => { if (ch && ch.bookId) ids.add(ch.bookId); });
+  if (!planOk && ids.size === 1) return;   // لا خطة محمّلة ولا مسابقة: لا شيء نحمّله
   const sig = todayIso() + '|' + Array.from(ids).sort().join(',');
   if (!force && sig === prefetchSig && Date.now() - prefetchAt < 6 * 3600 * 1000) return;
   prefetchBusy = true;
@@ -2435,7 +2439,7 @@ async function prefetchOffline(force) {
     for (const id of ids) {
       const r = await Books.prefetch(id);
       if (!r.ok && r.code !== 'MISSING') allOk = false;
-      if (r.ok && id !== 'agpeya' && !isStaffNow()) { try { await bookSectionStates(id); } catch (e) { /* ثانوي */ } }
+      if (r.ok && planIds.has(id) && !isStaffNow()) { try { await bookSectionStates(id); } catch (e) { /* ثانوي */ } }
     }
     if (allOk) { prefetchSig = sig; prefetchAt = Date.now(); }
   } finally { prefetchBusy = false; }
