@@ -439,8 +439,10 @@ function planView(p) {
 
 /* حالة خطة اليوم: ok (توجد) | none (لا توجد لليوم) | stale (لم تُحمَّل خطة هذا اليوم بعد — مثلًا الجهاز أوفلاين منذ أمس) */
 function todayPlanState() {
-  const rec = getStore(STORE.plan13, null);
-  if (!rec || rec.day !== todayIso()) return { state: 'stale' };
+  const rec = getStore(STORE.plan13, null), today = todayIso();
+  /* v3.0.35: جهاز أوفلاين دخل يومًا جديدًا — خطة «بكرة» المحمَّلة مسبقًا (plan_get_ahead) تصبح خطة اليوم */
+  if (rec && rec.day !== today && rec.tomorrow && rec.tomorrow.day === today) return { state: 'ok', plan: planView(rec.tomorrow) };
+  if (!rec || rec.day !== today) return { state: 'stale' };
   if (!rec.plan) return { state: 'none', next: rec.next || null };
   return { state: 'ok', plan: planView(rec.plan) };
 }
@@ -470,9 +472,11 @@ async function loadSlogan(force) {
   finally { sloganBusy = false; }
 }
 
+let renderedDay = null;
 function renderToday() {
   const user = getCurrentUser();
   if (!user) return;
+  renderedDay = todayKey();
   loadSlogan();
   const ps = todayPlanState();
   const plan = ps.state === 'ok' ? ps.plan : { ref: '', reading: '', meditation: '', prayer: '', challenge: '' };
@@ -499,7 +503,9 @@ function renderToday() {
     noPlan.style.display = hasPlan ? 'none' : '';
     noPlan.textContent = ps.state === 'none'
       ? (ps.next ? `لا توجد خطة اليوم، الخطة القادمة تبدأ يوم ${fmtLongDate(ps.next)}.` : 'لا توجد خطة اليوم، ولم تُحدَّد خطة قادمة بعد.')
-      : ps.state === 'stale' ? 'لم تُحمَّل خطة اليوم بعد. اتصل بالإنترنت مرة واحدة لتحميلها.' : '';
+      : ps.state === 'stale' ? (navigator.onLine === false
+          ? 'أنت غير متصل بالإنترنت. خطة اليوم تُحمَّل أول مرة عند فتح الإنترنت. برجاء الاتصال مرة واحدة لتحديث خطة اليوم، وبعدها تعمل بدون اتصال.'
+          : 'جارٍ تحميل خطة اليوم… إن طالت المدة فتأكد من جودة الاتصال.') : '';
   }
   if (hasPlan) renderTaskPanels(plan);
 
@@ -620,6 +626,8 @@ function sectionStatus(states, n) {
   if (states.unknown) return { open: false, unknown: true };
   const s = states.map[n];
   if (s && s.state === 'open') return { open: true };
+  /* v3.0.35: بيانات قديمة محفوظة (أوفلاين) وموعد الفتح فات فعلًا ⇒ القسم مفتوح الآن */
+  if (states.stale && s && s.state !== 'closed' && s.opensAt && Date.now() >= Date.parse(s.opensAt) && (!s.closesAt || Date.now() < Date.parse(s.closesAt))) return { open: true };
   if (s && s.state === 'closed') return { open: false, closed: true, closesAt: s.closesAt || null };   // v1.6: فات موعد الإغلاق
   return { open: false, opensAt: s ? s.opensAt : null };
 }
@@ -2393,12 +2401,50 @@ function isQuizInProgress() {
   return !quizDone && (quizIndex > 0 || Object.keys(selectedAnswers).length > 0);
 }
 
+/* v3.0.35: تحميل مسبق لأسفار خطة اليوم وبكرة (السفر كاملًا) + الأجبية + مواعيد فتح الأقسام، ليعمل التطبيق أوفلاين.
+   يُعاد مرة كل ٦ ساعات كحد أدنى أو عند تغيّر اليوم/الأسفار أو عودة الاتصال بعد فشل. */
+let prefetchBusy = false, prefetchSig = '', prefetchAt = 0;
+async function prefetchOffline(force) {
+  const user = getCurrentUser();
+  if (!user || prefetchBusy || document.hidden || navigator.onLine === false) return;
+  if ('serviceWorker' in navigator && !navigator.serviceWorker.controller) return;   // قبل أن يتحكم الـSW لن يُخزَّن شيء في الكاش: ننتظر
+  const rec = getStore(STORE.plan13, null);
+  if (!rec || rec.day !== todayIso()) return;
+  const ids = new Set(['agpeya']);
+  [rec.plan, rec.tomorrow].forEach(p => { if (p && p.book_id) ids.add(p.book_id); });
+  const sig = todayIso() + '|' + Array.from(ids).sort().join(',');
+  if (!force && sig === prefetchSig && Date.now() - prefetchAt < 6 * 3600 * 1000) return;
+  prefetchBusy = true;
+  try {
+    let allOk = true;
+    for (const id of ids) {
+      const r = await Books.prefetch(id);
+      if (!r.ok && r.code !== 'MISSING') allOk = false;
+      if (r.ok && id !== 'agpeya' && !isStaffNow()) { try { await bookSectionStates(id); } catch (e) { /* ثانوي */ } }
+    }
+    if (allOk) { prefetchSig = sig; prefetchAt = Date.now(); }
+  } finally { prefetchBusy = false; }
+}
+/* تغيّر اليوم والتطبيق مفتوح (حتى أوفلاين) + محاولة التحميل المسبق + حالة الاتصال */
+setInterval(() => {
+  if (!getCurrentUser()) return;
+  if (renderedDay && renderedDay !== todayKey()) renderToday();
+  prefetchOffline(false);
+}, 20000);
+window.addEventListener('online', () => {
+  if (!getCurrentUser()) return;
+  const b = $('task-reading-content'); if (b) b.dataset.done = '';   // يعيد محاولة تحميل نص القراءة الذي فشل أوفلاين
+  renderToday(); setTimeout(() => prefetchOffline(true), 1500);
+});
+window.addEventListener('offline', () => { if (getCurrentUser()) renderToday(); });
+
 function onSyncUpdated(kinds) {
   const user = getCurrentUser();
   if (!user) return;
   const has = k => kinds.includes(k);
 
   if (has('config') || has('progress') || has('results')) { renderToday(); renderStreakCard(); }
+  if (has('config')) prefetchOffline(false);
   if (has('config') || has('results')) {
     if (isQuizInProgress()) {
       if (has('config')) showToast('تم تحديث المسابقة. ستظهر النسخة الجديدة بعد إنهاء الحل الحالي.', 'warning');

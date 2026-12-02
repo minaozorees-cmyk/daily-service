@@ -116,6 +116,28 @@ var Books = (function () {
     return p;
   }
 
+  /* v3.0.35: تحميل مسبق لسفر كامل ليُخزَّن في كاش الأسفار (عبر الـSW) فيُقرأ أوفلاين. لا يرفض أبدًا: { ok, bytes, skipped?, code? }.
+     سفر أكبر من MAX_BYTES لا يُحمَّل في الذاكرة (لكنه يكون قد خُزِّن في الكاش). */
+  var MAX_BYTES = 2 * 1024 * 1024;
+  function prefetch(id) {
+    return index().then(function (ix) {
+      var b = ix.books.filter(function (x) { return x.id === id; })[0];
+      if (!b) { var e = new Error('missing'); e.code = 'MISSING'; throw e; }
+      return fetch(BASE + id + '.json?r=' + encodeURIComponent(String(b.rev || 1))).then(function (r) {
+        if (!r.ok) { var e2 = new Error('HTTP ' + r.status); e2.code = r.status === 404 ? 'MISSING' : 'HTTP'; throw e2; }
+        return r.blob();
+      }, function () { var e3 = new Error('offline'); e3.code = 'OFFLINE'; throw e3; });
+    }).then(function (blob) {
+      if (blob.size > MAX_BYTES) return { ok: true, skipped: true, bytes: blob.size };
+      return blob.text().then(function (t) {
+        var d = JSON.parse(t);
+        if (!validBook(d, id)) throw bad('bad book');
+        if (!mem[id]) mem[id] = convert(d, id);
+        return { ok: true, bytes: blob.size };
+      });
+    }).catch(function (e) { return { ok: false, code: (e && e.code) || 'HTTP' }; });
+  }
+
   function sections(id) { return load(id).then(function (b) { return b.sections.slice(); }); }
 
   /* يفحص ملفًا ويعيد تقريرًا بلا تخزينه في الذاكرة: { id, title, kind, testament, count, ok, problems[] } */
@@ -176,7 +198,7 @@ var Books = (function () {
   function chapterTitle(id, n) { return mem[id] && mem[id].chapters[String(n)] ? mem[id].chapters[String(n)].title : null; }
 
   return {
-    index: index, load: load, sections: sections, inspect: inspect, chapterTitle: chapterTitle,
+    index: index, load: load, prefetch: prefetch, sections: sections, inspect: inspect, chapterTitle: chapterTitle,
     pick: pick, parseVerseSpec: parseVerseSpec, release: release,
     reset: function () { indexP = null; loading = {}; mem = {}; }
   };

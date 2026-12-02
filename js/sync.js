@@ -264,16 +264,24 @@ const Sync = (function () {
     const p = cairoParts(t);
     return { d: p.y + '-' + pad2(p.m) + '-' + pad2(p.d), t: pad2(p.hh) + ':' + pad2(p.mm) };
   }
+  let aheadFailAt = 0;   // v3.0.35: لو plan_get_ahead غير موجودة (SQL 39 لم يُشغَّل) نرجع لـplan_get_today ونعيد المحاولة كل ٣٠ دقيقة
   async function pullPlan(changed, ep) {
-    const r = await Auth.rpc('plan_get_today', {});
+    let r = null;
+    if (!aheadFailAt || Date.now() - aheadFailAt > 30 * 60 * 1000) {
+      r = await Auth.rpc('plan_get_ahead', {});
+      if (!r.ok && !r.offline && !r.authLost) { aheadFailAt = Date.now(); r = null; } else aheadFailAt = 0;
+    }
+    if (!r) r = await Auth.rpc('plan_get_today', {});
     if (!r.ok) return !(r.offline || r.authLost);
     if (ep !== epoch) return false;
     const d = r.data;
     if (!d || typeof d !== 'object') return true;
-    const rec = { day: d.today || null, next: d.next_day || null, plan: d.plan || null, at: Date.now() };
     const prev = lget(KEYS.plan13, null);
+    /* tomorrow: خطة بكرة (للتحميل المسبق أوفلاين؛ لا تُعرض قبل يومها). لو الرد القديم بلا tomorrow نُبقي المحفوظ لنفس اليوم */
+    const tomorrow = d.tomorrow !== undefined ? (d.tomorrow || null) : ((prev && prev.day === (d.today || null) && prev.tomorrow) || null);
+    const rec = { day: d.today || null, next: d.next_day || null, plan: d.plan || null, tomorrow: tomorrow, at: Date.now() };
     // نقارن بدون الطابع الزمني حتى لا نُعيد الرسم بلا داعٍ
-    if (!prev || prev.day !== rec.day || prev.next !== rec.next || JSON.stringify(prev.plan) !== JSON.stringify(rec.plan)) {
+    if (!prev || prev.day !== rec.day || prev.next !== rec.next || JSON.stringify(prev.plan) !== JSON.stringify(rec.plan) || JSON.stringify(prev.tomorrow || null) !== JSON.stringify(rec.tomorrow)) {
       lset(KEYS.plan13, rec); changed.add('config');
     } else { lset(KEYS.plan13, rec); }
     return true;
