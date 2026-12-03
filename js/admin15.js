@@ -140,7 +140,7 @@
      ٢) كروت الحسابات
      =========================================================== */
   const origRenderAccounts = window.renderAccountsTable;
-  let accQuery = '', editingId = null;
+  let accQuery = '', editingId = null, accVerFilter = 'all';   // v3.0.40: all | old | unknown
   const norm = (s) => String(s || '').toLowerCase()
     .replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
 
@@ -190,6 +190,7 @@
           <span style="grid-column:1 / -1;">الإيميل: <b class="acc-ltr">${escapeHtml(a.email || '—')}</b></span>
           <span style="grid-column:1 / -1;">آخر دخول: <b>${escapeHtml(fmtLastLogin(a.lastLogin))}</b></span>
           <span style="grid-column:1 / -1;">التطبيق: <b>${escapeHtml(installLabel(a))}</b></span>
+          <span style="grid-column:1 / -1;">النسخة: <b dir="auto">${escapeHtml(versionLabel(a))}</b></span>
         </div>
         <div class="acc-extra">${roleSelect}</div>
         ${edit}
@@ -203,6 +204,25 @@
     if (a.installMode === 'browser') return '🌐 يفتحه من المتصفح فقط';
     return 'لم يُسجَّل بعد';
   }
+  /* v3.0.40: نسخة التطبيق الشغالة على جهاز الحساب (من بلاغه نفسه) مقارنةً بنسخة هذا الجهاز */
+  function verParts(v) { const m = /^v(\d+(?:\.\d+)*)$/.exec(String(v || '')); return m ? m[1].split('.').map(Number) : null; }
+  function verCmp(a, b) {   // <0 لو a أقدم من b
+    const x = verParts(a), y = verParts(b); if (!x || !y) return 0;
+    for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+    return 0;
+  }
+  function verState(a) {   // ok | old | unknown
+    if (!a.appVersion) return 'unknown';
+    const cur = (typeof APP_VERSION === 'string') ? APP_VERSION : '';
+    return verCmp(a.appVersion, cur) < 0 ? 'old' : 'ok';
+  }
+  function versionLabel(a) {
+    const st = verState(a);
+    if (st === 'unknown') return '⚪ لم يبلّغ بعد (لم يفتح نسخة تحمل البلاغ)';
+    return (st === 'old' ? '🟠 ' : '🟢 ') + a.appVersion + (a.appVersionAt ? ' · آخر بلاغ: ' + fmtLastLogin(a.appVersionAt) : '') + (st === 'old' ? ' (أقدم من الأحدث)' : '');
+  }
+  window.accSetVer = function (f) { accVerFilter = (f === 'old' || f === 'unknown') ? f : 'all'; editingId = null; redrawAccounts(); };
+
   /* v3.0.33: قائمة ⋮ (واحدة مفتوحة في كل مرة؛ تُغلق بالضغط خارجها أو Esc) */
   window.accMenuCloseAll = function () {
     document.querySelectorAll('.acc-card .acc-menu').forEach(function (m) { m.hidden = true; });
@@ -227,11 +247,15 @@
     const se = $('acc-search'); if (se) se.style.display = '';
     if (editingId && box.querySelector('.acc-edit')) return;   // لا نهدم نموذجًا قيد التعديل بسبب تحديث المزامنة
     const q = norm(accQuery).trim();
-    const list = (accounts || []).filter((a) => !q || norm(a.name).indexOf(q) !== -1);
     const act = (accounts || []).filter((a) => a.active), inst = act.filter((a) => a.installPwaAt).length;
-    const sum = act.length ? `<div class="json-hint" style="text-align:center; padding:8px;">📲 ثبّتوا التطبيق: <b>${inst}</b> من <b>${act.length}</b> حسابًا نشطًا</div>` : '';
-    box.innerHTML = list.length ? sum + list.map((a) => accCard(a, user)).join('')
-      : '<div class="json-hint" style="text-align:center; padding:14px;">لا توجد حسابات لعرضها.</div>';
+    const nOk = act.filter((a) => verState(a) === 'ok').length, nOld = act.filter((a) => verState(a) === 'old').length, nUnk = act.length - nOk - nOld;
+    const list = (accounts || []).filter((a) => (!q || norm(a.name).indexOf(q) !== -1) && (accVerFilter === 'all' || (a.active && verState(a) === accVerFilter)));
+    const chip = (f, label) => `<button type="button" class="btn ${accVerFilter === f ? 'btn-primary' : 'btn-outline'} btn-sm" onclick="accSetVer('${f}')">${label}</button>`;
+    const sum = act.length ? `<div class="json-hint" style="text-align:center; padding:8px;">📲 ثبّتوا التطبيق: <b>${inst}</b> من <b>${act.length}</b> حسابًا نشطًا
+        <div style="margin-top:4px;">🟢 على الأحدث: <b>${nOk}</b> · 🟠 أقدم: <b>${nOld}</b> · ⚪ لم يبلّغ: <b>${nUnk}</b></div>
+        <div style="display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-top:6px;">${chip('all', 'الكل')}${chip('old', '🟠 المتأخرون')}${chip('unknown', '⚪ لم يبلّغوا')}</div></div>` : '';
+    box.innerHTML = sum + (list.length ? list.map((a) => accCard(a, user)).join('')
+      : '<div class="json-hint" style="text-align:center; padding:14px;">لا توجد حسابات لعرضها.</div>');
   };
   const redrawAccounts = () => window.renderAccountsTable(getCurrentUser(), getAccounts());
   window.accSearch = function (v) { accQuery = String(v || ''); editingId = null; redrawAccounts(); };

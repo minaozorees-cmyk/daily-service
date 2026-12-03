@@ -70,7 +70,9 @@ const Auth = (function () {
       createdAt: p.created_at || null,
       mustChange: !!p.must_change_password,  // v2.0.6: عليه كلمة مرور مؤقتة لم يغيّرها بعد
       installMode: p.install_mode || null,       // v3.0.32: standalone | browser (آخر بلاغ)
-      installPwaAt: p.install_pwa_at || null     // v3.0.32: آخر فتح كتطبيق مثبّت
+      installPwaAt: p.install_pwa_at || null,    // v3.0.32: آخر فتح كتطبيق مثبّت
+      appVersion: p.app_version || null,         // v3.0.40: آخر نسخة بلّغ بها جهاز الحساب
+      appVersionAt: p.app_version_at || null     // v3.0.40: وقت آخر بلاغ نسخة
     };
   }
   function setSession(d) {
@@ -243,6 +245,22 @@ const Auth = (function () {
     } catch (e) { /* اختياري */ }
   }
 
+  /* v3.0.40: نُبلغ السيرفر بنسخة التطبيق الشغالة على الجهاز (يراها المسؤول/المالك). بلا أثر إن لم يُشغَّل SQL 43.
+     لا نكرر خلال 6 ساعات إلا لو تغيّرت النسخة (فيُبلَّغ فورًا بعد كل تحديث). */
+  function reportVersion() {
+    if (!me) return;
+    try {
+      const ver = (typeof APP_VERSION === 'string') ? APP_VERSION : '';
+      if (!/^v\d{1,3}(\.\d{1,3}){1,3}$/.test(ver)) return;
+      const k = 'ds_v2_ver_' + me.id;
+      const last = JSON.parse(localStorage.getItem(k) || 'null');
+      if (last && last.v === ver && Date.now() - last.t < 6 * 3600 * 1000) return;
+      rpc('report_app_version', { p_ver: ver }).then(function (r) {
+        if (r && r.ok) { try { localStorage.setItem(k, JSON.stringify({ v: ver, t: Date.now() })); } catch (e) { /* لا يهم */ } }
+      });
+    } catch (e) { /* اختياري */ }
+  }
+
   /* ---------- الدخول والتسجيل ---------- */
   async function finishSignIn() {
     const tok = sess.access_token;
@@ -262,6 +280,7 @@ const Auth = (function () {
       if (t.ok && t.data && t.data.last_login_at && me) { me.lastLogin = t.data.last_login_at; persist(); }
     });
     reportInstall();
+    reportVersion();
     lastVerify = Date.now();
     return { ok: true, user: me };
   }
@@ -330,6 +349,7 @@ const Auth = (function () {
     const changed = me.role !== p.role || me.name !== p.name || me.stageCode !== p.stageCode;
     me = p; persist();
     reportInstall();
+    reportVersion();
     if (changed && on.changed) on.changed();
     return { ok: true, changed: changed };
   }

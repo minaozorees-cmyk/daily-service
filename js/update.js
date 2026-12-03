@@ -9,6 +9,10 @@
      والسيرفر يحمل رقمًا أحدث في sw.js) تظهر لافتة «حدّث الآن» لأي مستخدم (خادم/مسؤول/مالك). الزر يحترم نفس حمايات المسابقة والطابور والكتابة،
      وإن لم يلتقط المتصفح النسخة الجديدة يمسح كاش الصدفة فقط (ds-*) ويلغي تسجيل الـSW ويعيد التحميل — بيانات المستخدم والطابور وكاش الأسفار لا تُمسّ.
      لا يعمل الإجراء الجذري أوفلاين أبدًا (حتى لا يُكسر التطبيق بلا شبكة).
+   - v3.0.40: (أ) تحديث تلقائي كامل: لو السيرفر يحمل نسخة أحدث ولم يلتقطها المتصفح، ينفّذ الجهاز الإجراء الجذري تلقائيًّا
+     (بلا لافتة وبلا انتظار) متى كان «آمنًا» و«هادئًا» ومتصلًا — بحدّ محاولة واحدة لكل نسخة في الساعة (يمنع حلقة إعادة التحميل).
+     (ب) زر «فرض التحديث» اليدوي في «حسابي» (DSUpdate.manualForce) بنفس الحمايات + تأكيد.
+     (ج) إعادة التحميل برابط فيه _fu=<وقت> لكسر كاش HTTP للصفحة، ويُنظَّف الرابط فور التحميل.
    - المسودة: كتابة المشاركة تُحفظ تلقائيًّا في app.js، فلا تضيع حتى لو أُعيد تحميل الصفحة. */
 (function () {
   if (!('serviceWorker' in navigator)) return;
@@ -17,6 +21,25 @@
   var hadController = !!navigator.serviceWorker.controller;
   var lastTouch = Date.now(), interacted = false;
   var remoteVer = null, remoteSince = 0, busy = false;
+  var AUTO_KEY = 'ds_v3_autoforce', AUTO_GAP_MS = 60 * 60 * 1000;
+
+  /* v3.0.40: ننظّف معامل كسر الكاش (_fu) من الرابط بعد إعادة التحميل */
+  try {
+    var _u = new URL(window.location.href);
+    if (_u.searchParams.has('_fu')) { _u.searchParams.delete('_fu'); window.history.replaceState(null, '', _u.pathname + _u.search + _u.hash); }
+  } catch (e) {}
+
+  function vparts(v) { var m = /^v(\d+(?:\.\d+)*)$/.exec(String(v || '')); return m ? m[1].split('.').map(Number) : null; }
+  function remoteNewer() {
+    var a = vparts(remoteVer), b = vparts(typeof APP_VERSION === 'string' ? APP_VERSION : '');
+    if (!a || !b) return false;
+    for (var i = 0; i < Math.max(a.length, b.length); i++) { var d = (a[i] || 0) - (b[i] || 0); if (d) return d > 0; }
+    return false;
+  }
+  function autoTried() {
+    try { var o = JSON.parse(localStorage.getItem(AUTO_KEY) || 'null'); return !!(o && o.v === remoteVer && Date.now() - o.t < AUTO_GAP_MS); } catch (e) { return false; }
+  }
+  function markAuto() { try { localStorage.setItem(AUTO_KEY, JSON.stringify({ v: remoteVer, t: Date.now() })); } catch (e) {} }
 
   function quizBusy() { try { return typeof window.isQuizInProgress === 'function' && window.isQuizInProgress(); } catch (e) { return false; } }
   function unsynced() { try { return typeof Sync !== 'undefined' && Sync.pendingCount() > 0; } catch (e) { return false; } }
@@ -79,7 +102,33 @@
       var regs = await navigator.serviceWorker.getRegistrations();
       await Promise.all(regs.map(function (r) { return r.unregister(); }));
     } catch (e) {}
-    window.location.reload();
+    try {
+      var u = new URL(window.location.href);
+      u.searchParams.set('_fu', String(Date.now()));
+      window.location.replace(u.href);
+    } catch (e) { window.location.reload(); }
+  }
+
+  /* v3.0.40: زر «فرض التحديث» اليدوي (حسابي): نفس حمايات «حدّث الآن» + تأكيد، ثم الإجراء الجذري دائمًا */
+  async function manualForce() {
+    if (busy) return;
+    if (offline()) { toast('لا يوجد اتصال بالإنترنت. اتصل ثم أعد المحاولة.'); return; }
+    if (quizBusy()) { toast('أنهِ المسابقة الحالية أولًا ثم حدّث.'); return; }
+    if (typing()) { toast('أرسل ما تكتبه أو امسحه أولًا ثم حدّث.'); return; }
+    var ok = true;
+    try { ok = window.confirm('سيُعاد تحميل التطبيق بأحدث نسخة. بياناتك وتقدّمك لا تتأثر. متابعة؟'); } catch (e) {}
+    if (!ok) return;
+    busy = true;
+    var btn = document.getElementById('force-update-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'جارٍ التحديث…'; }
+    try {
+      if (unsynced()) { try { await Sync.flush(); } catch (e) {} }
+      if (unsynced()) { toast('بعض بياناتك لم تُرفع بعد. اتصل بالإنترنت ثم أعد المحاولة.'); return; }
+      await forceRefresh();
+    } finally {
+      busy = false;
+      if (btn && !reloading) { btn.disabled = false; btn.textContent = '🔄 فرض التحديث'; }
+    }
   }
 
   function activate() {
@@ -120,6 +169,10 @@
   function tick() {
     if (asked) return;
     if (waiting && safeNow() && idleNow()) { activate(); return; }
+    /* v3.0.40: السيرفر أحدث والمتصفح لم يلتقط الـSW الجديد: تحديث تلقائي جذري عند الأمان والهدوء (محاولة واحدة/نسخة/ساعة) */
+    if (!waiting && !reloading && !busy && remoteSince && remoteNewer() && !offline() && !autoTried() && safeNow() && idleNow()) {
+      markAuto(); forceRefresh(); return;
+    }
     var since = waitingSince || remoteSince;
     if (since && Date.now() - since >= BANNER_AFTER_MS) showBar();
   }
@@ -158,5 +211,5 @@
   });
 
   /* للاختبار والتشخيص فقط */
-  window.DSUpdate = { tick: tick, applyNow: applyNow, forceRefresh: forceRefresh, state: function () { return { waiting: !!waiting, asked: asked, safe: safeNow(), idle: idleNow(), interacted: interacted, remoteVer: remoteVer, remoteSince: remoteSince }; } };
+  window.DSUpdate = { tick: tick, applyNow: applyNow, forceRefresh: forceRefresh, manualForce: manualForce, state: function () { return { waiting: !!waiting, asked: asked, safe: safeNow(), idle: idleNow(), interacted: interacted, remoteVer: remoteVer, remoteSince: remoteSince }; } };
 })();
