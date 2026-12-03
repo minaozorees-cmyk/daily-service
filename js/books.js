@@ -119,7 +119,9 @@ var Books = (function () {
   /* v3.0.35: تحميل مسبق لسفر كامل ليُخزَّن في كاش الأسفار (عبر الـSW) فيُقرأ أوفلاين. لا يرفض أبدًا: { ok, bytes, skipped?, code? }.
      سفر أكبر من MAX_BYTES لا يُحمَّل في الذاكرة (لكنه يكون قد خُزِّن في الكاش). */
   var MAX_BYTES = 2 * 1024 * 1024;
-  function prefetch(id) {
+  /* v3.0.38: opts.cacheOnly — للأيام البعيدة في الخطة: يُنزَّل الملف كاملًا فيُخزِّنه الـSW في الكاش، لكن لا نحلّله ولا نبقيه في الذاكرة. */
+  function prefetch(id, opts) {
+    var cacheOnly = !!(opts && opts.cacheOnly);
     return index().then(function (ix) {
       var b = ix.books.filter(function (x) { return x.id === id; })[0];
       if (!b) { var e = new Error('missing'); e.code = 'MISSING'; throw e; }
@@ -128,6 +130,7 @@ var Books = (function () {
         return r.blob();
       }, function () { var e3 = new Error('offline'); e3.code = 'OFFLINE'; throw e3; });
     }).then(function (blob) {
+      if (cacheOnly) return { ok: true, cacheOnly: true, bytes: blob.size };
       if (blob.size > MAX_BYTES) return { ok: true, skipped: true, bytes: blob.size };
       return blob.text().then(function (t) {
         var d = JSON.parse(t);
@@ -200,7 +203,8 @@ var Books = (function () {
   return {
     index: index, load: load, prefetch: prefetch, sections: sections, inspect: inspect, chapterTitle: chapterTitle,
     pick: pick, parseVerseSpec: parseVerseSpec, release: release,
-    reset: function () { indexP = null; loading = {}; mem = {}; }
+    reset: function () { indexP = null; loading = {}; mem = {}; },
+    loaded: function () { return Object.keys(mem); }   // v3.0.38: أسفار محمّلة في الذاكرة (للاختبار والتشخيص)
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Books;

@@ -2416,30 +2416,52 @@ function isQuizInProgress() {
   return !quizDone && (quizIndex > 0 || Object.keys(selectedAnswers).length > 0);
 }
 
-/* v3.0.35: تحميل مسبق لأسفار خطة اليوم وبكرة (السفر كاملًا) + الأجبية + مواعيد فتح الأقسام، ليعمل التطبيق أوفلاين.
-   يُعاد مرة كل ٦ ساعات كحد أدنى أو عند تغيّر اليوم/الأسفار أو عودة الاتصال بعد فشل. */
-let prefetchBusy = false, prefetchSig = '', prefetchAt = 0;
+/* v3.0.35 → v3.0.38: تحميل مسبق لأسفار الخطة المحفوظة كلها (السفر كاملًا) + الأجبية + أسفار المسابقة، ليعمل التطبيق أوفلاين.
+   الترتيب بتاريخ أول استخدام في الخطة. أسفار الأيام القريبة (حتى PREFETCH_NEAR_DAYS) تُحمَّل في الذاكرة ومواعيد فتح أقسامها تُجلب؛
+   أسفار الأيام البعيدة تُملأ في كاش الـSW فقط (cacheOnly) بلا تحليل ولا ذاكرة. يُعاد مرة كل ٦ ساعات كحد أدنى أو عند تغيّر اليوم/الأسفار أو عودة الاتصال. */
+const PREFETCH_NEAR_DAYS = 7;
+let prefetchBusy = false, prefetchSig = '', prefetchAt = 0, partialNoticeShown = false;
+function dayDiffIso(a, b) { return Math.round((Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 86400000); }
+/* v3.0.38: الخطة المحفوظة جزئيًا (التخزين ممتلئ) — ننبّه الخادم مرة في الجلسة */
+function notifyPartialPlan(rec) {
+  if (partialNoticeShown || !rec || !rec.partial) return;
+  partialNoticeShown = true;
+  const cover = Math.max(1, aheadList(rec).filter(x => x.day >= todayIso()).length + 1);
+  showToast(`الخطة المحملة تغطي ${cover} يوم، برجاء فتح التطبيق أونلاين لتحديثها`, 'warning');
+}
 async function prefetchOffline(force) {
   const user = getCurrentUser();
   if (!user || prefetchBusy || document.hidden || navigator.onLine === false) return;
   if ('serviceWorker' in navigator && !navigator.serviceWorker.controller) return;   // قبل أن يتحكم الـSW لن يُخزَّن شيء في الكاش: ننتظر
   const rec = getStore(STORE.plan13, null);
   const planOk = !!rec && rec.day === todayIso();
-  const ids = new Set(['agpeya']), planIds = new Set();
-  if (planOk) [rec.plan, rec.tomorrow].concat(aheadList(rec).map(x => x.plan)).forEach(p => { if (p && p.book_id) { ids.add(p.book_id); planIds.add(p.book_id); } });
+  if (planOk) notifyPartialPlan(rec);
+  const today = todayIso();
+  const firstUse = new Map();   // bookId -> أقرب يوم استخدام (بعدد الأيام من اليوم)
+  const planNear = new Set();   // أسفار الخطة القريبة (تُجلب مواعيد فتح أقسامها)
+  const mark = (id, d) => { if (!firstUse.has(id) || d < firstUse.get(id)) firstUse.set(id, d); };
+  mark('agpeya', -1);
+  if (planOk) {
+    mark0(rec.plan, 0);
+    aheadList(rec).forEach(x => { if (x && x.plan) mark0(x.plan, Math.max(1, dayDiffIso(x.day, today))); });
+  }
+  function mark0(p, d) { if (p && p.book_id) { mark(p.book_id, d); if (d <= PREFETCH_NEAR_DAYS) planNear.add(p.book_id); } }
   /* v3.0.37: أسفار المسابقة الحالية المحفوظة على الجهاز (نص الإصحاح قبل الأسئلة) تُحمَّل مسبقًا أيضًا */
   const qc = getStore(STORE.contest, null);
-  if (qc && !Array.isArray(qc) && qc.v === 3 && Array.isArray(qc.chapters)) qc.chapters.forEach(ch => { if (ch && ch.bookId) ids.add(ch.bookId); });
-  if (!planOk && ids.size === 1) return;   // لا خطة محمّلة ولا مسابقة: لا شيء نحمّله
-  const sig = todayIso() + '|' + Array.from(ids).sort().join(',');
+  if (qc && !Array.isArray(qc) && qc.v === 3 && Array.isArray(qc.chapters)) qc.chapters.forEach(ch => { if (ch && ch.bookId) mark(ch.bookId, -1); });
+  if (!planOk && firstUse.size === 1) return;   // لا خطة محمّلة ولا مسابقة: لا شيء نحمّله
+  const order = Array.from(firstUse.entries()).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
+  const sig = today + '|' + order.map(x => x[0]).sort().join(',');
   if (!force && sig === prefetchSig && Date.now() - prefetchAt < 6 * 3600 * 1000) return;
   prefetchBusy = true;
   try {
     let allOk = true;
-    for (const id of ids) {
-      const r = await Books.prefetch(id);
+    for (const [id, d] of order) {
+      if (document.hidden || navigator.onLine === false) { allOk = false; break; }
+      const near = d <= PREFETCH_NEAR_DAYS;
+      const r = await Books.prefetch(id, near ? undefined : { cacheOnly: true });
       if (!r.ok && r.code !== 'MISSING') allOk = false;
-      if (r.ok && planIds.has(id) && !isStaffNow()) { try { await bookSectionStates(id); } catch (e) { /* ثانوي */ } }
+      if (r.ok && planNear.has(id) && !isStaffNow()) { try { await bookSectionStates(id); } catch (e) { /* ثانوي */ } }
     }
     if (allOk) { prefetchSig = sig; prefetchAt = Date.now(); }
   } finally { prefetchBusy = false; }

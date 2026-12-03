@@ -265,22 +265,76 @@ const Sync = (function () {
     return { d: p.y + '-' + pad2(p.m) + '-' + pad2(p.d), t: pad2(p.hh) + ':' + pad2(p.mm) };
   }
   let aheadFailAt = 0;   // v3.0.35: لو plan_get_ahead غير موجودة (SQL 39 لم يُشغَّل) نرجع لـplan_get_today ونعيد المحاولة كل ٣٠ دقيقة
-  async function pullPlan(changed, ep) {
+  let fullFailAt = 0;    // v3.0.38: لو plan_get_full غير موجودة (SQL 41 لم يُشغَّل) نرجع للمسار القديم ونعيد المحاولة كل ٣٠ دقيقة
+  const PLAN_RETRY_MS = 30 * 60 * 1000;
+  const PLAN_FALLBACK_COVER = 60;   // لو امتلأ التخزين: الخطة المحفوظة تغطي ٦٠ يومًا (اليوم + ٥٩)
+  const addDay = function (iso, n) { const t = new Date(iso + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+  /* المسار القديم (v3.0.35/36): plan_get_ahead ثم plan_get_today */
+  async function planLegacy() {
     let r = null;
-    if (!aheadFailAt || Date.now() - aheadFailAt > 30 * 60 * 1000) {
+    if (!aheadFailAt || Date.now() - aheadFailAt > PLAN_RETRY_MS) {
       r = await Auth.rpc('plan_get_ahead', {});
       if (!r.ok && !r.offline && !r.authLost) { aheadFailAt = Date.now(); r = null; } else aheadFailAt = 0;
     }
     if (!r) r = await Auth.rpc('plan_get_today', {});
+    return r;
+  }
+  /* v3.0.38: حفظ سجل الخطة. المحاولة الأولى بالخطة كاملة؛ لو فشل الحفظ (localStorage ممتلئ) ننزل لـ٦٠ يومًا ثم ٤ أيام.
+     rec.partial = true يخلّي الواجهة تنبّه الخادم أن الخطة المحمّلة جزئية. تُعاد المحاولة كاملة كل ٣٠ دقيقة (partialAt). */
+  function savePlanRec(rec) {
+    if (lset(KEYS.plan13, rec)) return rec;
+    const cuts = [PLAN_FALLBACK_COVER - 1, 3];
+    for (let i = 0; i < cuts.length; i++) {
+      if (rec.ahead.length <= cuts[i]) continue;
+      const small = Object.assign({}, rec, { ahead: rec.ahead.slice(0, cuts[i]), partial: true, partialAt: Date.now() });
+      small.tomorrow = small.ahead.length ? small.ahead[0].plan : rec.tomorrow;
+      if (lset(KEYS.plan13, small)) return small;
+    }
+    return null;
+  }
+  async function pullPlan(changed, ep) {
+    const prev = lget(KEYS.plan13, null);
+    let r = null, viaFull = false;
+    if (!fullFailAt || Date.now() - fullFailAt > PLAN_RETRY_MS) {
+      /* نرسل رقم النسخة فقط لو عندنا خطة كاملة محفوظة بنفس الرقم. سجل جزئي يُعاد تنزيله كاملًا كل ٣٠ دقيقة. */
+      const retryPartial = !!(prev && prev.partial && (!prev.partialAt || Date.now() - prev.partialAt > PLAN_RETRY_MS));
+      const have = (prev && prev.full === true && typeof prev.ver === 'number' && !retryPartial) ? prev.ver : null;
+      r = await Auth.rpc('plan_get_full', { p_have: have });
+      if (r.ok && r.data && r.data.same === true && !(have !== null && prev && prev.ver === r.data.version)) {
+        r = await Auth.rpc('plan_get_full', { p_have: null });   // رقم النسخة تغيّر بين الطلبين أو السجل المحلي لا يطابق: نطلب كاملة
+      }
+      if (!r.ok && !r.offline && !r.authLost) { fullFailAt = Date.now(); r = null; } else { fullFailAt = 0; viaFull = !!r.ok; }
+    }
+    if (!r) r = await planLegacy();
     if (!r.ok) return !(r.offline || r.authLost);
     if (ep !== epoch) return false;
     const d = r.data;
     if (!d || typeof d !== 'object') return true;
-    const prev = lget(KEYS.plan13, null);
+
+    /* --- رد plan_get_full (v3.0.38) --- */
+    if (viaFull && typeof d.version === 'number' && d.today) {
+      let ahead, same = d.same === true;
+      if (same) {
+        /* لا تغيير: نُبقي الأيام المحفوظة (ونحذف ما فات منها) — رد السيرفر لا يحمل days أصلًا */
+        ahead = ((prev && prev.ahead) || []).filter(function (x) { return x && typeof x.day === 'string' && x.day > d.today; });
+      } else {
+        ahead = (Array.isArray(d.ahead) ? d.ahead : []).filter(function (x) { return x && typeof x.day === 'string'; }).map(function (x) { return { day: x.day, plan: x.plan || null }; });
+      }
+      const first = ahead.length ? ahead[0] : null;
+      const rec = { day: d.today, next: d.next_day || null, plan: d.plan || null, tomorrow: first ? first.plan : null, ahead: ahead, at: Date.now(), ver: d.version, full: true };
+      if (same && prev && prev.partial) { rec.partial = true; rec.partialAt = prev.partialAt || Date.now(); }
+      const unchanged = same && !!prev && prev.day === rec.day && prev.next === rec.next && JSON.stringify(prev.plan) === JSON.stringify(rec.plan) &&
+        (prev.ahead || []).length === ahead.length;
+      if (unchanged) return true;   // لا نعيد كتابة ٦٠٠KB كل دقيقة
+      const saved = savePlanRec(rec);
+      if (saved) changed.add('config');
+      return true;
+    }
+
+    /* --- المسار القديم --- */
     /* tomorrow: خطة بكرة (للتحميل المسبق أوفلاين؛ لا تُعرض قبل يومها). لو الرد القديم بلا tomorrow نُبقي المحفوظ لنفس اليوم */
     /* v3.0.36: ahead = خطط الأيام القادمة [{day, plan|null}] (حتى ٣ أيام) فيعمل الأوفلاين لعدة أيام لا يومًا واحدًا.
        رد SQL 39 (بلا ahead) نبني منه يوم بكرة فقط؛ ورد plan_get_today (بلا tomorrow) نُبقي المحفوظ لنفس اليوم. */
-    const addDay = function (iso, n) { const t = new Date(iso + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
     let ahead;
     if (Array.isArray(d.ahead)) ahead = d.ahead.filter(function (x) { return x && typeof x.day === 'string'; }).map(function (x) { return { day: x.day, plan: x.plan || null }; });
     else if (d.tomorrow !== undefined && d.today) ahead = [{ day: d.tomorrow ? d.tomorrow.day : addDay(d.today, 1), plan: d.tomorrow || null }];
@@ -340,11 +394,12 @@ const Sync = (function () {
   }
   /* v1.5: إشارات المسح من السيرفر (app_meta). المزامنة العادية لا تعرف الحذف، فلو تغيّرت قيمة إشارة نُفرّغ الكاش المحلي المعني.
      أول قراءة على الجهاز: نخزّن القيم فقط بلا تفريغ. الطابور (pendingCount) لا يُمسّ — لا نسحب أصلًا قبل رفعه.
-     لو الجدول غير موجود بعد (لم يُشغَّل 15) أو فشل الطلب لغير انقطاع: نتجاهل الإشارات ولا نوقف السحب. */
+     لو الجدول غير موجود بعد (لم يُشغَّل 15) أو فشل الطلب لأي سبب غير فقد الجلسة (v3.0.38: يشمل المهلة): نتجاهل الإشارات في هذه الدورة ولا نوقف السحب. */
   const SIG_KEYS = ['reset_servant', 'reset_contests', 'reset_plan'];
   async function pullSignals(changed, ep) {
     const r = await getRows('/rest/v1/app_meta?select=key,value');
-    if (!r.ok) return !(r.offline || r.authLost);
+    /* v3.0.38: فشل app_meta (مهلة/انقطاع/خطأ) لا يوقف باقي المزامنة — الإشارات تتأجل لدورة لاحقة. يوقف فقط فقد الجلسة. */
+    if (!r.ok) return !r.authLost;
     if (ep !== epoch) return false;
     const now = {};
     SIG_KEYS.forEach(function (k) { now[k] = ''; });
