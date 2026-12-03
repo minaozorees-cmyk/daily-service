@@ -901,9 +901,10 @@
       const tog = nCh > 0 ? `<button type="button" class="q3g-tog" data-u="${esc(r.user_id)}" onclick="q3BoardRow(this.dataset.u)" aria-expanded="${open ? 'true' : 'false'}">${open ? 'إخفاء التفاصيل' + I_UP : 'عرض شبكة الدرجات (' + ar(done) + ' إصحاحًا مكتمل)' + I_DOWN}</button>` : '';
       return `<article class="q3g-card ${lead ? 'top' : ''}" style="--k:${i}">
         <div class="q3g-head"><span class="q3g-medal ${rk <= 3 ? 'm' + rk : ''}">${medal}</span>
-          <div class="q3g-who"><div class="q3g-name" title="${esc(r.name || '')}">${esc(r.name || '—')}</div>${lead ? '<span class="q3g-lead">⚡ متصدر</span>' : ''}${leadTag(r)}</div>
+          <div class="q3g-who">${lead ? '<span class="q3g-lead">⚡ متصدر</span>' : ''}${leadTag(r)}</div>
           <span class="q3g-score" dir="ltr">${ar(r.score)} / ${ar(r.total)}</span>
           <button type="button" class="q3g-wa" data-u="${esc(r.user_id)}" onclick="q3BoardWa(this.dataset.u)" aria-label="أرسل النتيجة واتساب" title="أرسل النتيجة واتساب">💬</button></div>
+        <div class="q3g-name q3g-name-full" title="${esc(r.name || '')}">${esc(r.name || '—')}</div>
         ${nCh ? `<div class="q3g-bar"><i class="${pd >= 70 ? 'good' : pd >= 30 ? 'mid' : 'low'}" style="width:${pd}%"></i></div>
         <div class="q3g-prog">تم إنجاز ${ar(done)} من ${ar(nCh)} إصحاحًا (${ar(pd)}%)</div>` : ''}
         ${grid}${tog}</article>`;
