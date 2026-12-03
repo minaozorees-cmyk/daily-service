@@ -620,7 +620,7 @@ const Sync = (function () {
 
   /* ---------- التهيئة والترحيل (مرة واحدة لكل جهاز) ---------- */
   function clearCaches() {
-    [KEYS.progress, KEYS.results, KEYS.posts, K.bests, K.meta, K.review, K.sections, K.sig, K.qh, 'ds_v3_state', 'ds_v3_board', 'ds_v3_quiz', 'ds_v3_review'].forEach(ldel);
+    [KEYS.progress, KEYS.results, KEYS.posts, K.bests, K.meta, K.review, K.sections, K.sig, K.qh, 'ds_v3_state', 'ds_v3_board', 'ds_v3_quiz', 'ds_v3_review', 'ds_v3_trk'].forEach(ldel);
     lset(KEYS.progress, {}); lset(KEYS.results, []); lset(KEYS.posts, []);
   }
   /* v1.1 كانت كل البيانات محلية: نحفظ نسخة كاملة، ونُبقي بيانات الحساب الحالي فقط ونرفعها للسيرفر */

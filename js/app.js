@@ -302,6 +302,59 @@ function enterApp() {
   try { if (window.Onboarding) Onboarding.maybeStart(); } catch (e) { /* الجولة اختيارية */ }   // جولة أول دخول
 }
 
+/* v3.0.39: تحذير قبل الخروج اليدوي لو فيه إجابات لم تُرسل (Sync.pendingCount() > 0).
+   الخروج الإجباري (انتهاء الجلسة/تعطيل الحساب) لا يمرّ من هنا: يستدعي logout() مباشرة بلا سؤال. */
+function requestLogout() {
+  let n = 0;
+  try { n = getCurrentUser() ? Sync.pendingCount() : 0; } catch (e) { n = 0; }
+  if (!n) { logout(); return; }
+  showLogoutWarn(n);
+}
+function showLogoutWarn(n) {
+  if (document.getElementById('logoutWarnModal')) return;
+  const ov = document.createElement('div');
+  ov.className = 'modal-overlay open'; ov.id = 'logoutWarnModal';
+  ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-labelledby', 'lo-warn-title');
+  ov.innerHTML = `<div class="modal">
+    <h3 id="lo-warn-title">⚠️ إجاباتك لم تُرسل بعد</h3>
+    <p class="modal-sub" id="lo-warn-text"></p>
+    <div class="lo-warn-actions">
+      <button type="button" class="btn btn-primary" id="lo-wait">⏳ انتظر وأرسل الآن</button>
+      <button type="button" class="btn btn-danger" id="lo-force">🚪 اخرج رغم ذلك</button>
+      <button type="button" class="btn btn-outline" id="lo-cancel">إلغاء</button>
+    </div>
+    <div class="lo-warn-msg" id="lo-warn-msg" role="status" aria-live="polite"></div>
+  </div>`;
+  document.body.appendChild(ov);
+  const $$ = (id) => document.getElementById(id);
+  const left = () => { try { return Sync.pendingCount(); } catch (e) { return 0; } };
+  const paint = () => { $$('lo-warn-text').textContent = `لديك ${left()} عملية (إجابات) محفوظة على جهازك ولم تصل للسيرفر. إن خرجت الآن تبقى محفوظة وتُرسل عند دخولك بنفس الحساب مع توفر الإنترنت.`; };
+  paint();
+  let busyWait = false;
+  const close = () => { document.removeEventListener('keydown', onKey); ov.remove(); };
+  const onKey = (e) => { if (e.key === 'Escape' && !busyWait) close(); };
+  document.addEventListener('keydown', onKey);
+  ov.addEventListener('click', (e) => { if (e.target === ov && !busyWait) close(); });
+  $$('lo-cancel').onclick = () => { if (!busyWait) close(); };
+  $$('lo-force').onclick = () => { if (busyWait) return; close(); logout(); };
+  $$('lo-wait').onclick = async () => {
+    if (busyWait) return; busyWait = true;
+    const btns = ov.querySelectorAll('button'); btns.forEach((b) => { b.disabled = true; });
+    $$('lo-warn-msg').textContent = 'جارٍ إرسال إجاباتك…';
+    try { if (typeof Auth !== 'undefined' && Auth.resume) Auth.resume(false); } catch (e) { /* */ }
+    const t0 = Date.now();
+    try { await Promise.race([Sync.flush(), new Promise((r) => setTimeout(r, 15000))]); } catch (e) { /* */ }
+    while (left() > 0 && Date.now() - t0 < 15000) await new Promise((r) => setTimeout(r, 400));   // flush قد يكون جاريًا من مكان آخر
+    busyWait = false;
+    if (!document.getElementById('logoutWarnModal')) return;
+    if (left() === 0) { close(); logout(); return; }
+    btns.forEach((b) => { b.disabled = false; });
+    paint();
+    $$('lo-warn-msg').textContent = 'تعذّر الإرسال الآن (تحقق من الإنترنت). يمكنك المحاولة مرة أخرى أو الخروج مع بقاء إجاباتك محفوظة.';
+  };
+  setTimeout(() => { const b = $$('lo-wait'); if (b) b.focus({ preventScroll: true }); }, 50);
+}
+
 async function logout(message) {
   /* v1.2: نحاول رفع ما في الطابور قبل الخروج (حتى ٢٫٥ ثانية)؛ وإلا يبقى للدخول التالي لنفس الحساب */
   try {
@@ -312,6 +365,7 @@ async function logout(message) {
   Auth.logout();
   clearDraft();
   quizUnlock = null;
+  trkMap = null; trkAt = 0; trkFail = false;   // v3.0.39: لا تبقى درجات متابعة الخدام لحساب آخر
   Sync.reset();
   appShell.style.display = 'none';
   loginScreen.style.display = '';
@@ -373,6 +427,7 @@ function switchAdminSub(panel, btn) {
   btn.classList.add('active');
   if (panel === 'books') renderAdminBooks();
   if (panel === 'unlock') renderAdminUnlock();
+  if (panel === 'tracking') trkRefresh(true);
 }
 
 /* ===========================================================
@@ -1729,6 +1784,59 @@ function requireRole(...roles) {
   return true;
 }
 
+/* ===========================================================
+   v3.0.39: «🏆 آخر درجة مسابقة» في متابعة الخدام
+   المصدر quiz_board (نفس لوحة النتائج) عبر staff_servants_last_result، لا ds_v2_results المحلي
+   (الأخير يمتلئ بعد الامتحان الشامل فقط فكان الخادم الذي حلّ إصحاحات يظهر «لم يشارك»).
+   =========================================================== */
+const TRK_LS = 'ds_v3_trk';
+let trkMap = null, trkAt = 0, trkBusy = false, trkFail = false;
+function trkLoadCache() {
+  if (trkMap) return;
+  try {
+    const c = JSON.parse(localStorage.getItem(TRK_LS) || 'null');
+    if (c && Array.isArray(c.rows)) { trkMap = {}; c.rows.forEach(r => { if (r && r.user_id) trkMap[r.user_id] = r; }); }
+  } catch (e) { /* بلا كاش */ }
+}
+function trkFmtDate(iso) {
+  const t = Date.parse(iso); if (isNaN(t)) return '';
+  try { return new Date(t).toLocaleDateString('en-GB', { timeZone: 'Africa/Cairo', day: '2-digit', month: '2-digit', year: 'numeric' }); } catch (e) { return ''; }
+}
+function trkScoreHtml(uid) {
+  trkLoadCache();
+  if (!trkMap) return trkFail ? 'تعذّر تحميل الدرجة' : '…جارٍ التحميل';
+  const r = trkMap[uid];
+  if (!r) return 'لم يشارك';
+  const meta = [r.label ? escapeHtml(r.label) : '', trkFmtDate(r.at)].filter(Boolean).join(' · ');
+  const live = r.in_progress ? ' <span class="badge badge-gold">جارية</span>' : '';
+  if (!r.total) return `بدأ المسابقة ولم يُسلّم إصحاحًا بعد${meta ? ' — ' + meta : ''}${live}`;
+  return `<bdi dir="ltr">${Number(r.score) || 0}/${Number(r.total) || 0}</bdi>${meta ? ' — ' + meta : ''}${live}`;
+}
+function trkPaint() {
+  document.querySelectorAll('#admin-tracking-body .trk-score[data-uid]').forEach(e => {
+    e.innerHTML = '🏆 آخر درجة مسابقة: ' + trkScoreHtml(e.getAttribute('data-uid'));
+  });
+}
+async function trkRefresh(force) {
+  if (trkBusy) return;
+  const box = $('admin-tracking-body');
+  if (!box || (!force && box.offsetParent === null)) return;
+  if (!force && Date.now() - trkAt < 20000) return;
+  const u = getCurrentUser(); if (!u || !isStaffUser(u)) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) { trkLoadCache(); trkPaint(); return; }
+  trkBusy = true;
+  try {
+    const r = await Sync.call('staff_servants_last_result', {});
+    trkAt = Date.now();
+    if (r.ok && Array.isArray(r.data)) {
+      trkMap = {}; r.data.forEach(x => { if (x && x.user_id) trkMap[x.user_id] = x; });
+      trkFail = false;
+      try { localStorage.setItem(TRK_LS, JSON.stringify({ at: Date.now(), rows: r.data })); } catch (e) { /* ممتلئ */ }
+    } else if (!r.offline) { trkLoadCache(); trkFail = !trkMap; }
+    trkPaint();
+  } catch (e) { trkAt = Date.now(); } finally { trkBusy = false; }
+}
+
 function renderAdminPanels(opts) {
   const user = getCurrentUser();
   if (!user || user.role === 'servant') return;
@@ -1753,9 +1861,7 @@ function renderAdminPanels(opts) {
     const p = progressAll[`${a.id}:${tk}`] || {};
     const done = TASK_KEYS.filter(k => p[k]).length;
     const pct = Math.round((done / TASK_KEYS.length) * 100);
-    const userRes = results.filter(r => r.userId === a.id);
-    const last = userRes[userRes.length - 1];
-    return { a, p, done, pct, last };
+    return { a, p, done, pct };
   });
   const avg = rows.length ? Math.round(rows.reduce((t, r) => t + r.pct, 0) / rows.length) : 0;
   const finished = rows.filter(r => r.pct === 100).length;
@@ -1764,7 +1870,7 @@ function renderAdminPanels(opts) {
       <div><strong>${rows.length}</strong><span>عدد الخدام</span></div>
       <div><strong>${avg}%</strong><span>متوسط إنجاز اليوم</span></div>
       <div><strong>${finished}</strong><span>أتمّوا مهامهم</span></div>
-    </div>` + rows.map(({ a, p, done, pct, last }) => `
+    </div>` + rows.map(({ a, p, done, pct }) => `
     <div class="trk-card ${a.active ? '' : 'inactive'}">
       <div class="trk-head">
         <div class="trk-avatar">${escapeHtml((a.name || '?').trim().charAt(0))}</div>
@@ -1781,8 +1887,9 @@ function renderAdminPanels(opts) {
       <div class="trk-chips" style="margin-top:10px;">
         ${TASK_KEYS.map(k => `<span class="trk-chip ${p[k] ? 'on' : ''}">${p[k] ? '✓ ' : ''}${TASK_LABELS[k]}</span>`).join('')}
       </div>
-      <div class="trk-score">🏆 آخر درجة مسابقة: ${last ? `${last.score}/${last.total}` : 'لم يشارك'}</div>
+      <div class="trk-score" data-uid="${escapeHtml(a.id)}">🏆 آخر درجة مسابقة: ${trkScoreHtml(a.id)}</div>
     </div>`).join('') : '<p style="text-align:center; color:var(--text-muted); padding:14px;">لا يوجد خدام مسجلون بعد.</p>';
+  trkRefresh(false);   // v3.0.39: الدرجة من quiz_board عبر staff_servants_last_result (نفس مصدر لوحة النتائج)
 
   const publicPosts = posts.filter(p => p.visibility === 'public');
   $('admin-moderation-list').innerHTML = publicPosts.length ? publicPosts.map(p => `

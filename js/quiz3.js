@@ -87,6 +87,7 @@
       <div class="q3-prog"><div class="q3-prog-top"><span>تقدّمك في المسابقة</span><strong>${ar(doneN)} / ${ar(n)} إصحاح</strong></div>
         <div class="quiz-progress-bar"><div class="quiz-progress-fill" style="width:${Math.round((doneN / n) * 100)}%"></div></div></div>
       ${pend ? '<div class="sched-note">⏳ بعض إجاباتك محفوظة على جهازك وستُرسل فور عودة الاتصال.</div>' : ''}
+      ${rejBanner()}
       ${mapBox}
       <div class="q3-rules">محاولة واحدة لكل إصحاح · لو خرجت من المسابقة أثناء الأسئلة (بالانتقال لتبويب آخر أو مغادرة التطبيق) تُحسب درجتك على ما أجبت عليه ويُغلق الإصحاح ويُفتح لك التالي · لن تظهر درجتك إلا بعد الامتحان الشامل.</div>
       ${rows.join('')}
@@ -505,14 +506,99 @@
   window.isQuizInProgress = function () { return !!Q; };
   window.resetQuizState = function () { if (Q) cancelActive('خروج', true); stopTimer(); if (view === 'q') view = 'home'; const rb = $('quiz-result-box'); if (rb) rb.style.display = 'none'; };
 
+  /* ============================================================
+     v3.0.39: إجابات متأخرة/مرفوضة. لو رفض السيرفر البدء أو التسليم (٤xx) لا تضيع الإجابات:
+     • تُحفظ نسخة على الجهاز (ds_v3_rejected) وتبقى ظاهرة في رسالة ثابتة بدل toast عابر.
+     • يُبلَّغ المسؤول (quiz_late_report) فيظهر له في لوحة النتائج ويُولّد كودًا.
+     • بعد وصول الكود يرسل الخادم إجاباته المحفوظة بالكود (بدء جديد بالكود ثم تسليم بنفس الإجابات).
+     ============================================================ */
+  const RJ = 'ds_v3_rejected', RJ_TTL = 30 * 86400000;
+  const REJ_CLOSED = 'انتهى وقت المسابقة. إجاباتك محفوظة لكن لم تُقبل. برجاء طلب كود من المسؤول.';
+  function rejAll() { const a = getStore(RJ, []); return Array.isArray(a) ? a : []; }
+  function rejSave(a) { const t = Date.now(); setStore(RJ, a.filter((x) => x && t - (x.at || t) < RJ_TTL).slice(-20)); }
+  function rejKeep(op, msg, k) {
+    if (k === 'CANCELLED' || msg.indexOf('CANCELLED') >= 0) return null;
+    const u = me(); if (!u || !op.attempt) return null;
+    const all = rejAll();
+    let r = all.find((x) => x.id === op.attempt && x.uid === u.id);
+    const fresh = !r;
+    if (!r) { r = { id: op.attempt, uid: u.id, cid: op.cid || Sync.serverCid() || '', step: op.step, reason: k || 'REJECTED', at: Date.now(), picked: null, answers: null, secs: 0, reported: false, tries: 0 }; all.push(r); }
+    if (op.t === 'qstart') { if (op.cid) r.cid = op.cid; r.step = op.step; if (k) r.reason = k; }
+    else { r.step = op.step; r.picked = Array.isArray(op.picked) ? op.picked : []; r.answers = op.answers || {}; r.secs = op.secs || 0; if ((!r.reason || r.reason === 'REJECTED') && k) r.reason = k; }
+    rejSave(all);
+    return { rec: r, fresh: fresh };
+  }
+  const rejText = (r) => (r.reason === 'CLOSED' ? REJ_CLOSED : 'لم تُقبل إجاباتك: ' + (ERR[r.reason] || 'رفضها السيرفر.') + ' إجاباتك محفوظة على جهازك.');
+  function rejMine() {
+    const u = me(), cid = Sync.serverCid();
+    return rejAll().filter((r) => u && r.uid === u.id && r.cid === cid && Array.isArray(r.picked) && r.picked.length);
+  }
+  function rejBanner() {
+    const list = rejMine(); if (!list.length) return '';
+    const c = contest();
+    return '<div class="q3-rej" role="alert">' + list.map((r) => {
+      const k = codeFor(r.step), lbl = c && r.step <= c.chapters.length ? stepLabel(c, r.step) : '';
+      return `<div class="q3-rej-item"><b>⚠️ ${esc(lbl)}</b>${esc(rejText(r))}
+        <div class="q3-rej-row"><input class="form-control" dir="ltr" autocomplete="off" inputmode="text" placeholder="الكود" data-rejcode="${esc(r.id)}" value="${k ? esc(k.code) : ''}">
+        <button type="button" class="btn btn-primary btn-sm" data-id="${esc(r.id)}" onclick="q3RejSend(this.dataset.id)">📤 أرسل إجاباتي المحفوظة</button>
+        <button type="button" class="btn btn-outline btn-sm" data-id="${esc(r.id)}" onclick="q3RejDrop(this.dataset.id)">حذف النسخة</button></div></div>`;
+    }).join('') + '</div>';
+  }
+  window.q3RejSend = function (id) {
+    const u = me(); if (!u) return;
+    const all = rejAll(), r = all.find((x) => x.id === id && x.uid === u.id);
+    if (!r || !Array.isArray(r.picked) || !r.picked.length) return;
+    const inp = document.querySelector('[data-rejcode="' + id + '"]');
+    let code = String((inp && inp.value) || '').replace(/[\s-]/g, '').toUpperCase();
+    if (!code) { const k = codeFor(r.step); if (k) code = String(k.code || '').toUpperCase(); }
+    if (!code) return showToast('اكتب الكود الذي أعطاك إياه المسؤول أولًا.', 'error');
+    rejSave(all.filter((x) => x !== r));   // لو رُفضت مرة ثانية يحفظها خطاف الرفض من جديد
+    const nid = Sync.uuid();
+    Sync.quizOp({ t: 'qstart', cid: r.cid, step: r.step, attempt: nid, code: code });
+    Sync.quizOp({ t: 'qdone', attempt: nid, step: r.step, picked: r.picked, answers: r.answers || {}, secs: r.secs || 0 });
+    showToast('جارٍ إرسال إجاباتك المحفوظة…', '');
+    renderQuiz(); Sync.flush();
+  };
+  window.q3RejDrop = function (id) {
+    if (!window.confirm('حذف النسخة المحفوظة؟ لن تستطيع إرسالها بعد ذلك.')) return;
+    const u = me(); rejSave(rejAll().filter((x) => !(x.id === id && u && x.uid === u.id)));
+    renderQuiz();
+  };
+  let rejRepBusy = false;
+  async function rejReport() {
+    const u = me(); if (!u || rejRepBusy || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+    rejRepBusy = true;
+    const done = {};
+    try {
+      for (const r of rejAll()) {
+        if (r.uid !== u.id || r.reported || (r.tries || 0) >= 5) continue;
+        if (!/^c[0-9a-z]{1,12}$/.test(r.cid || '')) { done[r.id] = 'skip'; continue; }
+        const res = await Sync.call('quiz_late_report', { p_cid: r.cid, p_step: r.step, p_attempt: r.id,
+          p_reason: String(r.reason || 'REJECTED').replace(/[^A-Z_]/g, '').slice(0, 24) || 'REJECTED',
+          p_answered: Object.keys(r.answers || {}).length, p_client_at: new Date(r.at || Date.now()).toISOString() });
+        if (res.ok) done[r.id] = 'ok'; else if (res.offline) break; else done[r.id] = 'fail';
+      }
+    } finally {
+      rejRepBusy = false;
+      const ids = Object.keys(done);
+      if (ids.length) rejSave(rejAll().map((x) => { if (!done[x.id]) return x; return Object.assign({}, x, done[x.id] === 'fail' ? { tries: (x.tries || 0) + 1 } : { reported: true }); }));
+    }
+  }
+  setInterval(rejReport, 60000);
+  if (typeof window !== 'undefined') window.addEventListener('online', () => setTimeout(rejReport, 2000));
+  setTimeout(rejReport, 5000);
+
   /* خطاف Sync: نتيجة عمليات البدء/التسليم/الإلغاء من الطابور */
   Sync.hook({
     ok: function (op) { if (op.t === 'qdone') { setStore(REV, null); Sync.pull(); } },
     drop: function (op, msg) {
       const s = ls();
-      if (op.t === 'qstart' || op.t === 'qdone') { s.steps[op.step] = {}; lsSave(s); }
+      const isQ = op.t === 'qstart' || op.t === 'qdone';
+      if (isQ) { s.steps[op.step] = {}; lsSave(s); }
       const k = Object.keys(ERR).find((x) => msg.indexOf(x) >= 0);
-      if (op.t !== 'qcancel') showToast('لم تُسجَّل محاولتك: ' + (k ? ERR[k] : 'رفضها السيرفر.'), 'warning');
+      let fresh = true;   // v3.0.39: التسليم الذي يلحق بدء مرفوضًا (نفس المحاولة) لا يكرّر الرسالة
+      if (isQ) { const kept = rejKeep(op, msg, k); if (kept) { fresh = kept.fresh; setTimeout(rejReport, 3000); } }
+      if (op.t !== 'qcancel' && fresh) showToast(k === 'CLOSED' ? REJ_CLOSED : 'لم تُسجَّل محاولتك: ' + (k ? ERR[k] : 'رفضها السيرفر.'), 'warning');
       Sync.pull(); if (!Q) renderQuiz();
     }
   });
@@ -571,7 +657,7 @@
   const prevSwitchLive = window.switchAdminSub;
   window.switchAdminSub = function (panel, btn) {
     const o = prevSwitchLive.apply(this, arguments);
-    if (panel === 'live') { renderBoard(); boardFetch(true); }
+    if (panel === 'live') { renderBoard(); boardFetch(true); arejLoad(true); }
     return o;
   };
   window.q3BoardContest = async function (v) {
@@ -647,6 +733,69 @@
   const exportBtn = () => `<button type="button" class="q3g-export" id="export-results-btn" onclick="adminExportResultsXlsx()">${I_DL}<span>تصدير Excel</span></button>`;
 
   window.renderQuizBoard = renderBoard;
+  /* v3.0.39: المسؤول/المالك يُظهر نتيجته في ترتيب الخدام أو يخفيها (المسابقة الحالية فقط). الافتراضي: مخفية عن الخدام.
+     لوحة المسؤول/المالك نفسها تعرض كل الصفوف دائمًا بلا أي إخفاء. */
+  function meBox(d) {
+    const u = me(); if (!u || boardCid || !d) return '';
+    const row = (d.rows || []).find((r) => r.user_id === u.id); if (!row) return '';
+    const on = !!row.show_public;
+    return `<div class="q3g-me"><button type="button" class="btn ${on ? 'btn-outline' : 'btn-primary'} btn-sm" onclick="q3BoardShowMe(${on ? 'false' : 'true'})">${on ? '🙈 أخفِ نتيجتي عن الخدام' : '👁️ أضف نتيجتي للوحة'}</button><small>${on ? 'نتيجتك ظاهرة الآن ضمن ترتيب الخدام.' : 'نتيجتك مخفية عن الخدام ولا تدخل في ترتيبهم.'}</small></div>`;
+  }
+  window.q3BoardShowMe = async function (v) {
+    const u = me(); if (!u || (u.role !== 'admin' && u.role !== 'owner')) return;
+    const r = await Sync.call('staff_board_show_me', { p_show: !!v });
+    if (!r.ok) return showToast(r.offline ? r.error : 'تعذّر تغيير ظهور نتيجتك. تأكد من تشغيل ملف SQL 42 وأن لك نتيجة في المسابقة الحالية.', 'error');
+    showToast(v ? 'أُضيفت نتيجتك للوحة الخدام.' : 'أُخفيت نتيجتك عن الخدام.', 'success');
+    boardFetch(true);
+  };
+  const leadTag = (r) => { const a = accOf(r.user_id); return a && (a.role === 'admin' || a.role === 'owner') ? `<small class="q3g-vis">${r.show_public ? '👁️ ظاهرة للخدام' : '🔒 مخفية عن الخدام'}</small>` : ''; };
+
+  /* v3.0.39: إجابات متأخرة لم يقبلها السيرفر — قائمة للمسؤول/المالك فوق اللوحة، تختفي تلقائيًا بعد قبول إصحاح الخادم */
+  let arejRows = null, arejBusy = false, arejAt = 0;
+  function arejHost() {
+    let h = $('q3a-rej'); if (h) return h;
+    const b = $('admin-quiz-board'); if (!b || !b.parentNode) return null;
+    h = document.createElement('div'); h.id = 'q3a-rej'; b.parentNode.insertBefore(h, b); return h;
+  }
+  function arejPaint() {
+    const h = arejHost(); if (!h) return;
+    const rows = arejRows || [];
+    if (!rows.length || boardCid) { if (h.innerHTML) h.innerHTML = ''; return; }
+    const c = contest();
+    h.innerHTML = `<div class="q3a-rej"><b>⚠️ إجابات متأخرة لم يقبلها السيرفر (${ar(rows.length)})</b>` + rows.map((r) => {
+      const lbl = r.is_current && c && r.step <= c.chapters.length ? stepLabel(c, r.step) : 'إصحاح ' + ar(r.step);
+      return `<div class="q3a-rej-item"><span>${esc(r.name || '—')} — ${esc(lbl)} · ${r.reason === 'CLOSED' ? 'بعد انتهاء الوقت' : esc(r.reason)} · ${esc(fmtOpenDate(r.at))}</span>
+        ${r.is_current ? `<button type="button" class="btn btn-primary btn-sm" data-u="${esc(r.user_id)}" data-s="${esc(r.step)}" onclick="q3RejCode(this)">🔑 كود ٢٤ ساعة</button>` : ''}
+        <button type="button" class="btn btn-outline btn-sm" data-id="${esc(r.id)}" onclick="q3RejDismiss(this.dataset.id)">تجاهل</button></div>`;
+    }).join('') + '<small style="display:block;margin-top:8px">الكود يصل تلقائيًا لتطبيق الخادم، وعندها يرسل إجاباته المحفوظة على جهازه.</small></div>';
+  }
+  async function arejLoad(force) {
+    if (arejBusy || boardCid) return;
+    const u = me(); if (!u || (u.role !== 'admin' && u.role !== 'owner')) return;
+    if (!force && (!boardVisible() || Date.now() - arejAt < 20000)) return;
+    arejBusy = true;
+    try {
+      const r = await Sync.call('staff_quiz_rejected_list', {});
+      arejAt = Date.now();
+      if (r.ok && Array.isArray(r.data)) { arejRows = r.data; arejPaint(); }
+    } catch (e) { /* ملف SQL 42 غير مشغّل أو انقطاع: نتجاهل */ } finally { arejBusy = false; }
+  }
+  window.q3RejCode = async function (btn) {
+    const uid = btn.getAttribute('data-u'), st = parseInt(btn.getAttribute('data-s'), 10);
+    btn.disabled = true;
+    const r = await Sync.call('admin_create_unlock_code', { p_user: uid, p_step: st, p_minutes: 1440 });
+    btn.disabled = false;
+    if (!r.ok) return showToast(r.error, 'error');
+    const d = r.data || {};
+    showToast('🔑 كود ' + (d.user_name || '') + ': ' + fmtCode(d.code || '') + ' — وصل لتطبيقه تلقائيًا (صالح ٢٤ ساعة).', 'success');
+    if (window.renderAdminUnlock) window.renderAdminUnlock();
+  };
+  window.q3RejDismiss = async function (id) {
+    const r = await Sync.call('staff_quiz_rejected_dismiss', { p_attempt: id });
+    if (r.ok) { arejRows = (arejRows || []).filter((x) => x.id !== id); arejPaint(); } else showToast(r.error, 'error');
+  };
+  setInterval(() => arejLoad(false), 20000);
+
   function renderBoard() {
     const box = $('admin-quiz-board'); if (!box) return;
     const d = boardData();
@@ -665,6 +814,7 @@
         <div class="q3g-status" id="q3b-status" data-s="${st.s}"><i></i><span>${esc(st.t)}</span></div>
       </div>
       ${pick ? `<div class="q3g-pick">${pick}</div>` : ''}
+      ${meBox(d)}
       <div class="q3g-searchrow">
         <input id="q3b-search" class="form-control q3g-search" type="text" placeholder="ابحث بالاسم..." value="${esc(bQuery)}" oninput="q3BoardSearch(this.value)" autocomplete="off">
         <button type="button" class="q3g-filterbtn ${bFilter || fcount ? 'on' : ''}" onclick="q3BoardFilter()" aria-expanded="${bFilter ? 'true' : 'false'}">${I_FILTER}<span>تصفية</span>${fcount ? `<em>${ar(fcount)}</em>` : ''}</button>
@@ -751,9 +901,9 @@
       const tog = nCh > 0 ? `<button type="button" class="q3g-tog" data-u="${esc(r.user_id)}" onclick="q3BoardRow(this.dataset.u)" aria-expanded="${open ? 'true' : 'false'}">${open ? 'إخفاء التفاصيل' + I_UP : 'عرض شبكة الدرجات (' + ar(done) + ' إصحاحًا مكتمل)' + I_DOWN}</button>` : '';
       return `<article class="q3g-card ${lead ? 'top' : ''}" style="--k:${i}">
         <div class="q3g-head"><span class="q3g-medal ${rk <= 3 ? 'm' + rk : ''}">${medal}</span>
-          <div class="q3g-who"><div class="q3g-name">${esc(r.name || '—')}</div>${lead ? '<span class="q3g-lead">⚡ متصدر</span>' : ''}</div>
+          <div class="q3g-who"><div class="q3g-name" title="${esc(r.name || '')}">${esc(r.name || '—')}</div>${lead ? '<span class="q3g-lead">⚡ متصدر</span>' : ''}${leadTag(r)}</div>
           <span class="q3g-score" dir="ltr">${ar(r.score)} / ${ar(r.total)}</span>
-          <button type="button" class="q3g-wa" data-u="${esc(r.user_id)}" onclick="q3BoardWa(this.dataset.u)" aria-label="أرسل النتيجة واتساب" title="أرسل النتيجة واتساب" style="margin-inline-start:8px; border:1px solid #25d366; color:#128c7e; background:transparent; border-radius:999px; padding:4px 10px; font-size:.78rem; cursor:pointer;">💬 واتساب</button></div>
+          <button type="button" class="q3g-wa" data-u="${esc(r.user_id)}" onclick="q3BoardWa(this.dataset.u)" aria-label="أرسل النتيجة واتساب" title="أرسل النتيجة واتساب">💬</button></div>
         ${nCh ? `<div class="q3g-bar"><i class="${pd >= 70 ? 'good' : pd >= 30 ? 'mid' : 'low'}" style="width:${pd}%"></i></div>
         <div class="q3g-prog">تم إنجاز ${ar(done)} من ${ar(nCh)} إصحاحًا (${ar(pd)}%)</div>` : ''}
         ${grid}${tog}</article>`;
