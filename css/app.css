@@ -2633,3 +2633,6 @@
 [data-theme="dark"] .q3-rej-item { border-top-color: #5a3030; }
 [data-theme="dark"] .q3a-rej { background: #3a2f12; border-color: #6b5a2a; color: #f1e2b8; }
 [data-theme="dark"] .q3a-rej-item { border-top-color: #5a4a22; }
+
+/* ============ v3.0.41: اسم المشارك في «النتائج المباشرة» في سطر كامل وحده (بلا قص) ============ */
+.q3g-name.q3g-name-full { display: block; width: 100%; flex: none; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; word-break: normal; font-size: 1.02rem; margin: 0 0 10px; }
