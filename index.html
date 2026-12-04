@@ -12,8 +12,8 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <title>الخدمة اليومية — كنيسة العذراء مريم والشهيد مارجرجس ببني خالد</title>
 
-  <link rel="stylesheet" href="css/app.css?v=3.0.41" />
-  <link rel="stylesheet" href="css/chmap.css?v=3.0.41" />
+  <link rel="stylesheet" href="css/app.css?v=3.0.42" />
+  <link rel="stylesheet" href="css/chmap.css?v=3.0.42" />
 </head>
 <body>
 
@@ -210,7 +210,8 @@
         </div>
       </div>
       <div class="header-actions">
-        <button class="icon-btn" id="themeToggleApp" aria-label="تبديل الوضع الليلي">
+        <div class="header-tools">
+          <button class="icon-btn" id="themeToggleApp" aria-label="تبديل الوضع الليلي">
           <svg id="themeIconApp" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
             <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
@@ -218,6 +219,12 @@
             <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
           </svg>
         </button>
+          <button type="button" class="icon-btn" id="net-btn" data-state="on" aria-label="متصل" title="متصل">
+            <svg class="on-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
+            <svg class="off-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 1l22 22"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><path d="M10.71 5.05A16 16 0 0 1 22.58 9"/><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
+            <span class="cnt" aria-hidden="true">0</span>
+          </button>
+        </div>
         <span id="current-role-badge" class="role-badge">👤 خادم</span>
       </div>
     </div>
@@ -1115,24 +1122,24 @@
   <div id="admin-drawer-body" class="drawer-body"></div>
 </aside>
 
-<script src="js/version.js?v=3.0.41"></script>
-<script src="js/config.js?v=3.0.41"></script>
-<script src="js/supa.js?v=3.0.41"></script>
-<script src="js/auth.js?v=3.0.41"></script>
-<script src="js/sync.js?v=3.0.41"></script>
-<script src="js/books.js?v=3.0.41"></script>
-<script src="js/xlsx-lite.js?v=3.0.41"></script>
-<script src="js/app.js?v=3.0.41"></script>
-<script src="js/admin15.js?v=3.0.41"></script>
-<script src="js/admin16.js?v=3.0.41"></script>
-<script src="js/admin20.js?v=3.0.41"></script>
-<script src="js/admin21.js?v=3.0.41"></script>
-<script src="js/admin22.js?v=3.0.41"></script>
-<script src="js/quiz3.js?v=3.0.41"></script>
-<script src="js/final21.js?v=3.0.41"></script>
-<script src="js/support.js?v=3.0.41"></script>
-<script src="js/onboarding.js?v=3.0.41"></script>
-<script src="js/update.js?v=3.0.41"></script>
-<script src="js/pwa.js?v=3.0.41"></script>
+<script src="js/version.js?v=3.0.42"></script>
+<script src="js/config.js?v=3.0.42"></script>
+<script src="js/supa.js?v=3.0.42"></script>
+<script src="js/auth.js?v=3.0.42"></script>
+<script src="js/sync.js?v=3.0.42"></script>
+<script src="js/books.js?v=3.0.42"></script>
+<script src="js/xlsx-lite.js?v=3.0.42"></script>
+<script src="js/app.js?v=3.0.42"></script>
+<script src="js/admin15.js?v=3.0.42"></script>
+<script src="js/admin16.js?v=3.0.42"></script>
+<script src="js/admin20.js?v=3.0.42"></script>
+<script src="js/admin21.js?v=3.0.42"></script>
+<script src="js/admin22.js?v=3.0.42"></script>
+<script src="js/quiz3.js?v=3.0.42"></script>
+<script src="js/final21.js?v=3.0.42"></script>
+<script src="js/support.js?v=3.0.42"></script>
+<script src="js/onboarding.js?v=3.0.42"></script>
+<script src="js/update.js?v=3.0.42"></script>
+<script src="js/pwa.js?v=3.0.42"></script>
 </body>
 </html>
