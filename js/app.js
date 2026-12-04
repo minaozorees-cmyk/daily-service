@@ -76,6 +76,20 @@ function initTheme() {
 document.getElementById('themeToggleLogin').addEventListener('click', toggleTheme);
 document.getElementById('themeToggleApp').addEventListener('click', toggleTheme);
 
+/* v3.0.42: زر حالة الاتصال (#net-btn): تلميح عند الضغط + تحديث دوري لعدّاد «معلّق» (بلا أي طلب شبكة) */
+(function () {
+  const btn = document.getElementById('net-btn'); if (!btn) return;
+  let tip = null, tm = 0;
+  btn.addEventListener('click', () => {
+    if (!tip) { tip = document.createElement('div'); tip.id = 'net-tip'; tip.setAttribute('role', 'status'); document.body.appendChild(tip); }
+    try { Auth.netBtn(); } catch (e) { /* لا يهم */ }
+    tip.textContent = btn.dataset.label || (btn.classList.contains('off') ? 'غير متصل' : 'متصل');
+    tip.classList.add('show'); clearTimeout(tm); tm = setTimeout(() => tip.classList.remove('show'), 1800);
+  });
+  const upd = () => { try { Auth.netBtn(); } catch (e) { /* لا يهم */ } };
+  setInterval(upd, 4000); upd();
+})();
+
 /* ===========================================================
    10.4 الجلسة والمصادقة
    =========================================================== */

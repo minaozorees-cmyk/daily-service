@@ -51,7 +51,7 @@ const Auth = (function () {
       try { sessionStorage.removeItem(k); } catch (e) {}
     });
   }
-  function resetState() { sess = null; me = null; accounts = []; clearStore(); rfFails = 0; rfNextAt = 0; rfPaused = false; try { localStorage.removeItem('ds_v2_auth_failsince'); } catch (e) {} try { const b = document.getElementById('net-banner'); if (b && b.parentNode) b.parentNode.removeChild(b); } catch (e) {} }
+  function resetState() { sess = null; me = null; accounts = []; clearStore(); rfFails = 0; rfNextAt = 0; rfPaused = false; try { localStorage.removeItem('ds_v2_auth_failsince'); } catch (e) {} try { netBtn(); } catch (e) {} }
 
   /* ---------- تحويلات ---------- */
   function mapProfile(p) {
@@ -130,33 +130,31 @@ const Auth = (function () {
   function refreshBlocked() { return rfPaused || Date.now() < rfNextAt; }
   /* يتجاهل التوكن الصالح: لا يهم الحجب لو لا حاجة للتجديد */
   function needsRefresh() { return !!sess && !(sess.expires_at - 60 > Date.now() / 1000); }
-  function netBanner() {
-    if (typeof document === 'undefined' || !document.body || !document.createElement) return;
-    let el = document.getElementById && document.getElementById('net-banner');
-    if (rfFails < 1) { if (el && el.parentNode) el.parentNode.removeChild(el); return; }
-    if (!el) {
-      el = document.createElement('div'); el.id = 'net-banner'; el.setAttribute('role', 'status');
-      el.innerHTML = '<span></span><button type="button" id="net-banner-retry">إعادة المحاولة</button>';
-      document.body.appendChild(el);
-      const b = el.querySelector('button'); if (b) b.onclick = function () { resume(true); };
-    }
-    const t = el.querySelector('span');
+  /* v3.0.42: زر الحالة الثابت في الهيدر (#net-btn) بدل شريط «الاتصال ضعيف».
+     «غير متصل» لو الجهاز بلا إنترنت (navigator.onLine) أو فشل تجديد الجلسة. لا طلبات شبكة ولا أي أثر على قاطع الدائرة. */
+  function netBtn() {
+    if (typeof document === 'undefined' || !document.getElementById) return;
+    const el = document.getElementById('net-btn');
+    if (!el) return;
+    const off = rfFails >= 1 || (typeof navigator !== 'undefined' && navigator.onLine === false);
     let pend = 0; try { pend = (typeof Sync !== 'undefined' && Sync.pendingCount) ? Sync.pendingCount() : 0; } catch (e) { pend = 0; }
-    const pt = pend ? ' معلّق: ' + pend + ' (محفوظ على جهازك).' : '';
-    if (t) t.textContent = (rfPaused ? 'الاتصال ضعيف، أوقفنا المحاولة التلقائية مؤقتًا. بياناتك محفوظة وستُرسَل عند رجوع النت.' : 'الاتصال ضعيف، سنعيد المحاولة تلقائيًا عند رجوع النت.') + pt;
+    if (el.classList) { el.classList.toggle('off', off); el.classList.toggle('has-pend', off && pend > 0); }
+    const c = el.querySelector && el.querySelector('.cnt'); if (c) c.textContent = String(pend);
+    const lbl = off ? ('غير متصل' + (pend ? ' · معلّق: ' + pend : '')) : 'متصل';
+    el.setAttribute('aria-label', lbl); el.setAttribute('title', lbl); el.dataset.state = off ? 'off' : 'on'; el.dataset.label = lbl;
   }
-  function rfOk() { rfFails = 0; rfNextAt = 0; rfPaused = false; rfFailSince(null); netBanner(); }
+  function rfOk() { rfFails = 0; rfNextAt = 0; rfPaused = false; rfFailSince(null); netBtn(); }
   function rfFail() {
     rfFails++;
     rfFailSince(Date.now());
     if (rfFails >= RF_MAX_FAILS) { rfPaused = true; rfNextAt = 0; }
     else rfNextAt = Date.now() + Math.min(RF_BASE_MS * Math.pow(2, rfFails - 1), RF_MAX_MS);
-    netBanner();
+    netBtn();
   }
   /* يستأنف المحاولات (online / عودة للواجهة / يدوي). لا يمسح مدّة «بداية الفشل» حتى ينجح التجديد فعلًا */
   function resume(tryNow) {
     if (!rfFails && !rfPaused && !rfNextAt) return;
-    rfFails = 0; rfNextAt = 0; rfPaused = false;
+    rfFails = 0; rfNextAt = 0; rfPaused = false; netBtn();
     if (tryNow && sess) { refresh().then(function (r) { if (r && r.ok && on.changed) on.changed(); }); }
   }
   function refresh() {
@@ -356,7 +354,8 @@ const Auth = (function () {
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible' && sess) { resume(false); verify(false); }
   });
-  window.addEventListener('online', function () { if (sess) { resume(false); verify(true); } });
+  window.addEventListener('online', function () { if (sess) { resume(false); verify(true); } netBtn(); });
+  window.addEventListener('offline', function () { netBtn(); });
 
   /* ---------- الحسابات والإجراءات ---------- */
   async function loadAccounts() {
@@ -426,6 +425,7 @@ const Auth = (function () {
     resume: resume,
     checkSession: checkSession,
     refreshBlocked: function () { return refreshBlocked() && needsRefresh(); },
+    netBtn: netBtn,
     getUser: function () { return me; },
     getAccounts: function () { return accounts; },
     loadAccounts: loadAccounts,
