@@ -12,8 +12,8 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <title>الخدمة اليومية — كنيسة العذراء مريم والشهيد مارجرجس ببني خالد</title>
 
-  <link rel="stylesheet" href="css/app.css?v=3.0.42" />
-  <link rel="stylesheet" href="css/chmap.css?v=3.0.42" />
+  <link rel="stylesheet" href="css/app.css?v=3.0.43" />
+  <link rel="stylesheet" href="css/chmap.css?v=3.0.43" />
 </head>
 <body>
 
@@ -759,7 +759,17 @@
             <input type="number" id="bulk-from" class="form-control" min="1" value="1" inputmode="numeric" oninput="bulkDirty()" />
           </div>
         </div>
-        <label class="bulk-check"><input type="checkbox" id="bulk-manual" onchange="bulkToggleManual()" /> تحديد المدة يدويًّا</label>
+        <div class="json-box" style="margin:6px 0;">
+          <label class="bulk-check"><input type="checkbox" id="bulk-link" onchange="bulkLinkToggle()" /> 🔗 ربط التأمل بالأصحاحات (أصحاح لكل يوم)</label>
+          <div id="bulk-link-box" style="display:none;">
+            <p class="json-hint">أصحاح واحد لكل يوم من التاريخ المحدد حتى آخر أصحاح في السفر (تُحسب النهاية تلقائيًا). التأمل رقم ٥ يذهب مع الأصحاح ٥، والتأمل ٦ مع الأصحاح ٦، وهكذا. الصلاة والتحدي لا يتغيّران.</p>
+            <input type="file" id="bulk-med-file" accept=".json,application/json" class="form-control" onchange="bulkMedFile(this)" />
+            <p class="json-hint">ملف JSON للتأمل: قائمة مرتبة (العنصر رقم ٦ = تأمل الأصحاح ٦)، أو عناصر فيها حقل <code dir="ltr">chapter</code> أو <code dir="ltr">الأصحاح</code> يحدد الأصحاح.</p>
+            <div class="json-hint" id="bulk-med-info"></div>
+            <label class="bulk-check"><input type="checkbox" id="bulk-replace" onchange="bulkDirty()" /> استبدال الأيام التي فيها قراءة محفوظة (مع تأملها)</label>
+          </div>
+        </div>
+        <label class="bulk-check" id="bulk-manual-wrap"><input type="checkbox" id="bulk-manual" onchange="bulkToggleManual()" /> تحديد المدة يدويًّا</label>
         <div class="form-group" id="bulk-end-wrap" style="display:none;">
           <label class="form-label" for="bulk-end">🏁 تاريخ النهاية:</label>
           <input type="date" id="bulk-end" class="form-control" onchange="bulkDirty()" />
@@ -1122,24 +1132,24 @@
   <div id="admin-drawer-body" class="drawer-body"></div>
 </aside>
 
-<script src="js/version.js?v=3.0.42"></script>
-<script src="js/config.js?v=3.0.42"></script>
-<script src="js/supa.js?v=3.0.42"></script>
-<script src="js/auth.js?v=3.0.42"></script>
-<script src="js/sync.js?v=3.0.42"></script>
-<script src="js/books.js?v=3.0.42"></script>
-<script src="js/xlsx-lite.js?v=3.0.42"></script>
-<script src="js/app.js?v=3.0.42"></script>
-<script src="js/admin15.js?v=3.0.42"></script>
-<script src="js/admin16.js?v=3.0.42"></script>
-<script src="js/admin20.js?v=3.0.42"></script>
-<script src="js/admin21.js?v=3.0.42"></script>
-<script src="js/admin22.js?v=3.0.42"></script>
-<script src="js/quiz3.js?v=3.0.42"></script>
-<script src="js/final21.js?v=3.0.42"></script>
-<script src="js/support.js?v=3.0.42"></script>
-<script src="js/onboarding.js?v=3.0.42"></script>
-<script src="js/update.js?v=3.0.42"></script>
-<script src="js/pwa.js?v=3.0.42"></script>
+<script src="js/version.js?v=3.0.43"></script>
+<script src="js/config.js?v=3.0.43"></script>
+<script src="js/supa.js?v=3.0.43"></script>
+<script src="js/auth.js?v=3.0.43"></script>
+<script src="js/sync.js?v=3.0.43"></script>
+<script src="js/books.js?v=3.0.43"></script>
+<script src="js/xlsx-lite.js?v=3.0.43"></script>
+<script src="js/app.js?v=3.0.43"></script>
+<script src="js/admin15.js?v=3.0.43"></script>
+<script src="js/admin16.js?v=3.0.43"></script>
+<script src="js/admin20.js?v=3.0.43"></script>
+<script src="js/admin21.js?v=3.0.43"></script>
+<script src="js/admin22.js?v=3.0.43"></script>
+<script src="js/quiz3.js?v=3.0.43"></script>
+<script src="js/final21.js?v=3.0.43"></script>
+<script src="js/support.js?v=3.0.43"></script>
+<script src="js/onboarding.js?v=3.0.43"></script>
+<script src="js/update.js?v=3.0.43"></script>
+<script src="js/pwa.js?v=3.0.43"></script>
 </body>
 </html>
