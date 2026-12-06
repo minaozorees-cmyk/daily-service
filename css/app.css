@@ -1729,6 +1729,14 @@
 .bulk-row:last-child { border-bottom: 0; }
 .bulk-row.skip { color: var(--text-muted); }
 .bulk-row.fill { background: var(--gold-light); }
+.bulk-row.replace { background: var(--danger-soft); }
+.bulk-row3 { display: grid; grid-template-columns: 1.1fr 0.8fr 1.1fr; align-items: center; gap: 8px; padding: 7px 10px; font-size: 0.8rem; border-bottom: 1px solid var(--border); }
+.bulk-row3:last-child { border-bottom: 0; }
+.bulk-row3.head { position: sticky; top: 0; background: var(--surface-alt); font-weight: 800; z-index: 1; }
+.bulk-row3.skip { color: var(--text-muted); }
+.bulk-row3.fill { background: var(--gold-light); }
+.bulk-row3.replace { background: var(--danger-soft); }
+.bulk-row3 .miss { color: var(--danger, #dc2626); font-weight: 700; }
 .bulk-msg { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; line-height: 1.9; font-size: 0.86rem; background: var(--surface-alt); }
 .bulk-msg.bad { border-color: var(--danger); background: var(--danger-soft); }
 .bulk-msg.good { border-color: var(--success); background: var(--success-soft); }
