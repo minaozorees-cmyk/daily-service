@@ -298,6 +298,103 @@
     if (!$('bulk-manual').checked) $('bulk-end').value = '';
     window.bulkDirty();
   };
+  /* ---- v3.0.43: ربط التأمل بالأصحاحات (أصحاح لكل يوم) ---- */
+  let bulkMed = { entries: [] };
+  function bulkEntries() {
+    if (bulkMed.entries.length) return bulkMed.entries;
+    if (typeof JSON_UPLOADS !== 'undefined' && JSON_UPLOADS.meditation && JSON_UPLOADS.meditation.length) return JSON_UPLOADS.meditation;
+    try { const st = getStore(JSON_STORE.meditation, null); if (Array.isArray(st) && st.every((e) => e && typeof e.text === 'string')) return st; } catch (e) { /* لا يهم */ }
+    return [];
+  }
+  const arDigits = '٠١٢٣٤٥٦٧٨٩';
+  function chNum(v) {
+    const t = String(v == null ? '' : v).replace(/[٠-٩]/g, (d) => String(arDigits.indexOf(d)));
+    const m = t.match(/\d+/); return m ? parseInt(m[0], 10) : null;
+  }
+  /* {map: {رقم_الأصحاح: نص}, mode: 'field'|'index'} — حقل chapter/الأصحاح إن وُجد، وإلا ترتيب العنصر (العنصر n ← الأصحاح n) */
+  function bulkMedBuild(sections, from) {
+    const entries = bulkEntries(), map = {};
+    const hasCh = entries.some((e) => chNum(e.chapter) !== null);
+    entries.forEach((e, pos) => {
+      const n = hasCh ? chNum(e.chapter) : ((typeof e.idx === 'number' ? e.idx : pos) + 1);
+      if (n && n >= from && n <= sections && !(n in map)) map[n] = entryText('meditation', e);
+    });
+    return { map: map, mode: hasCh ? 'field' : 'index', total: entries.length };
+  }
+  function bulkMedInfo() {
+    const box = $('bulk-med-info'); if (!box) return;
+    const n = bulkEntries().length;
+    if (!n) { box.textContent = 'لم يُرفع ملف تأمل بعد. لو تركته فارغًا يُكتب أصحاح كل يوم بدون تأمل (والتأمل المحفوظ يبقى).'; return; }
+    const hasCh = bulkEntries().some((e) => chNum(e.chapter) !== null);
+    box.textContent = `${n} تأمل جاهز · الربط ${hasCh ? 'بحقل الأصحاح داخل الملف' : 'بالترتيب (العنصر رقم ٦ = الأصحاح ٦)'}.`;
+  }
+  window.bulkLinkToggle = function () {
+    const on = $('bulk-link').checked;
+    $('bulk-link-box').style.display = on ? '' : 'none';
+    $('bulk-manual-wrap').style.display = on ? 'none' : '';
+    if (on) { $('bulk-manual').checked = false; $('bulk-end-wrap').style.display = 'none'; $('bulk-end').value = ''; bulkMedInfo(); }
+    window.bulkDirty();
+  };
+  window.bulkMedFile = function (input) {
+    if (!requireRole('admin', 'owner')) { input.value = ''; return; }
+    const file = input.files && input.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const entries = normalizeJsonEntries(JSON.parse(reader.result), 'meditation');
+        if (!entries.length) throw new Error();
+        bulkMed.entries = entries; bulkMedInfo(); window.bulkDirty();
+        showToast(`تم تحميل ${entries.length} تأمل`, 'success');
+      } catch (e) { showToast('خطأ في صيغة JSON — يرجى المراجعة', 'error'); }
+      input.value = '';
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+  function bulkArgsChapters() {
+    const book = $('bulk-book').value;
+    if (!book) { showToast('اختر السفر أولًا', 'error'); return null; }
+    const start = $('bulk-start').value;
+    if (!start) { showToast('اختر تاريخ البداية', 'error'); return null; }
+    if (start < todayIso()) { showToast('تاريخ البداية في الماضي. اختر اليوم أو بعده.', 'error'); return null; }
+    const b = adminBibleBooks().find((x) => x.id === book);
+    const from = parseInt($('bulk-from').value, 10);
+    if (!b || !(from >= 1 && from <= b.sections)) { showToast('رقم الأصحاح غير صحيح لهذا السفر.', 'error'); return null; }
+    const med = bulkMedBuild(b.sections, from);
+    const long = Object.keys(med.map).find((k) => med.map[k].length > 6000);
+    if (long) { showToast(`تأمل الأصحاح ${long} أطول من 6000 حرف — قصّره ثم أعد الرفع`, 'error'); return null; }
+    return { p_book: book, p_start: start, p_from_section: from, p_meditations: med.map, p_replace: $('bulk-replace').checked, p_apply: false };
+  }
+  function bulkRenderChapters(d) {
+    const box = $('bulk-result');
+    if (d.status === 'too_long') {
+      box.innerHTML = `<div class="bulk-msg bad">⚠️ السفر ينتهي يوم <span dir="ltr">${escapeHtml(d.end || '')}</span> وهو بعد الحد الأقصى (400 يوم من اليوم). اختر بداية أقرب أو ابدأ من أصحاح متأخر.</div>`;
+      return;
+    }
+    if (d.status === 'med_too_long') { box.innerHTML = '<div class="bulk-msg bad">⚠️ أحد التأملات أطول من 6000 حرف.</div>'; return; }
+    const c = d.counts || {}, w = d.warnings || {};
+    const rows = (d.days || []).map((x) => {
+      const ch = x.action === 'skip' ? 'متخطّى: قراءة محفوظة'
+        : `الأصحاح ${nz(x.section)}${x.action === 'fill' ? ' (يُكمَّل)' : x.action === 'replace' ? ' (يُستبدل)' : ''}`;
+      const md = x.action === 'skip' ? '—'
+        : x.med === 'new' ? `✓ التأمل ${nz(x.section)}`
+        : x.med === 'kept' ? 'يبقى المحفوظ'
+        : '<span class="miss">⚠️ بلا تأمل</span>';
+      return `<div class="bulk-row3 ${escapeHtml(x.action)}"><span>${dayLabel(x.day)}</span><span>${escapeHtml(ch)}</span><span>${md}</span></div>`;
+    }).join('');
+    const warn = [];
+    if (nz(w.opens_later)) warn.push(`${w.opens_later} أصحاح يُفتح بعد يوم قراءته`);
+    if (nz(w.not_scheduled)) warn.push(`${w.not_scheduled} أصحاح خارج جدول فتح السفر`);
+    box.innerHTML = `
+      <div class="bulk-msg">من <span dir="ltr">${escapeHtml(d.start)}</span> إلى <span dir="ltr">${escapeHtml(d.end)}</span> · ${nz(d.chapters)} يوم (أصحاح لكل يوم)
+        <br>يضيف ${nz(c.add)} · يكمّل ${nz(c.fill)} · يستبدل ${nz(c.replace)} · يتخطّى ${nz(c.skip)}
+        <br>التأمل: ${nz(c.med_new)} جاهز${nz(c.med_missing) ? ` · ${nz(c.med_missing)} بلا تأمل في الملف` : ''}${nz(c.med_kept) ? ` · ${nz(c.med_kept)} يبقى المحفوظ` : ''}</div>
+      <div class="bulk-list"><div class="bulk-row3 head"><span>اليوم</span><span>الأصحاح</span><span>التأمل</span></div>${rows}</div>
+      ${warn.length ? `<div class="json-hint" style="margin-top:8px;">تنبيه (لا يمنع التنفيذ): ${escapeHtml(warn.join(' · '))}.</div>` : ''}
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+        <button type="button" class="btn btn-gold" id="bulk-apply-btn" onclick="bulkApply()">✅ اعتماد التوزيع</button>
+      </div>`;
+  }
+
   function bulkArgs() {
     const book = $('bulk-book').value;
     if (!book) { showToast('اختر السفر أولًا', 'error'); return null; }
@@ -357,13 +454,14 @@
   }
   window.bulkPreview = async function () {
     if (!requireRole('admin', 'owner') || bulkBusy) return;
-    const args = bulkArgs(); if (!args) return;
+    const fn = $('bulk-link').checked ? 'staff_plan_chapters' : 'staff_plan_bulk';
+    const args = fn === 'staff_plan_chapters' ? bulkArgsChapters() : bulkArgs(); if (!args) return;
     bulkBusy = true; $('bulk-preview-btn').disabled = true;
     try {
-      const r = await Sync.call('staff_plan_bulk', args);
+      const r = await Sync.call(fn, args);
       if (!r.ok) { $('bulk-result').innerHTML = ''; return showToast(r.error, 'error'); }
-      bulkLast = { args: args, data: r.data };
-      bulkRender(r.data);
+      bulkLast = { fn: fn, args: args, data: r.data };
+      if (fn === 'staff_plan_chapters') bulkRenderChapters(r.data); else bulkRender(r.data);
     } finally { bulkBusy = false; $('bulk-preview-btn').disabled = false; }
   };
   window.bulkUseEnd = function (iso) {
@@ -373,15 +471,26 @@
   };
   window.bulkApply = async function () {
     if (!requireRole('admin', 'owner') || bulkBusy || !bulkLast || bulkLast.data.status !== 'ready') return;
+    const fn = bulkLast.fn || 'staff_plan_bulk', pc = (bulkLast.data && bulkLast.data.counts) || {};
+    if (fn === 'staff_plan_chapters' && nz(pc.replace) && !confirm(`سيُستبدل ${nz(pc.replace)} يوم فيه قراءة محفوظة (مع تأملها). متابعة؟`)) return;
     bulkBusy = true;
     const btn = $('bulk-apply-btn'); if (btn) btn.disabled = true;
     try {
-      const r = await Sync.call('staff_plan_bulk', Object.assign({}, bulkLast.args, { p_apply: true }));
+      const r = await Sync.call(fn, Object.assign({}, bulkLast.args, { p_apply: true }));
       if (!r.ok) { if (btn) btn.disabled = false; return showToast(r.error, 'error'); }
       const d = r.data || {}, c = d.counts || {};
       if (d.status !== 'ready' || !d.applied) { if (btn) btn.disabled = false; return showToast('لم يُنفَّذ التوزيع. أعد المعاينة.', 'error'); }
-      bulkDoneDay = d.last_chapter_day || null;
+      bulkDoneDay = d.last_chapter_day || d.end || null;
       bulkLast = null;
+      if (fn === 'staff_plan_chapters') {
+        $('bulk-result').innerHTML = `<div class="bulk-msg good">✅ تم التوزيع: أُضيف ${nz(c.add)} يوم · أُكمل ${nz(c.fill)} · استُبدل ${nz(c.replace)} · تُخطّي ${nz(c.skip)} · تأمل مربوط ${nz(c.med_new)}.
+          <br>✅ السفر خلص يوم <span dir="ltr">${escapeHtml(bulkDoneDay || '—')}</span>
+          <div style="margin-top:8px;"><button type="button" class="btn btn-outline btn-sm" onclick="bulkNextBook()">➕ سفر تكميلي</button></div></div>`;
+        showToast('تم توزيع الخطة مع التأمل', 'success');
+        try { await Sync.pull(); } catch (e) { /* لا يهم */ }
+        try { renderToday(); if (typeof adminLoadPlanDay === 'function') { adminPlanLoadedFor = null; adminLoadPlanDay(); } } catch (e) { /* لا يهم */ }
+        return;
+      }
       $('bulk-result').innerHTML = `<div class="bulk-msg good">✅ تم التوزيع: أُضيف ${nz(c.add)} يوم · أُكمل ${nz(c.fill)} · تُخطّي ${nz(c.skip)}.
         <br>✅ السفر خلص يوم <span dir="ltr">${escapeHtml(bulkDoneDay || '—')}</span>
         <div style="margin-top:8px;"><button type="button" class="btn btn-outline btn-sm" onclick="bulkNextBook()">➕ سفر تكميلي</button></div></div>`;
