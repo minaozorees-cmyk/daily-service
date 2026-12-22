@@ -544,21 +544,45 @@
         <button type="button" class="btn btn-outline btn-sm" data-id="${esc(r.id)}" onclick="q3RejDrop(this.dataset.id)">حذف النسخة</button></div></div>`;
     }).join('') + '</div>';
   }
-  window.q3RejSend = function (id) {
+  window.q3RejSend = function (id, autoCode) {
     const u = me(); if (!u) return;
     const all = rejAll(), r = all.find((x) => x.id === id && x.uid === u.id);
     if (!r || !Array.isArray(r.picked) || !r.picked.length) return;
     const inp = document.querySelector('[data-rejcode="' + id + '"]');
-    let code = String((inp && inp.value) || '').replace(/[\s-]/g, '').toUpperCase();
+    let code = String(autoCode || (inp && inp.value) || '').replace(/[\s-]/g, '').toUpperCase();
     if (!code) { const k = codeFor(r.step); if (k) code = String(k.code || '').toUpperCase(); }
-    if (!code) return showToast('اكتب الكود الذي أعطاك إياه المسؤول أولًا.', 'error');
+    if (!code && autoCode !== '') return showToast('اكتب الكود الذي أعطاك إياه المسؤول أولًا.', 'error');
     rejSave(all.filter((x) => x !== r));   // لو رُفضت مرة ثانية يحفظها خطاف الرفض من جديد
     const nid = Sync.uuid();
-    Sync.quizOp({ t: 'qstart', cid: r.cid, step: r.step, attempt: nid, code: code });
+    Sync.quizOp({ t: 'qstart', cid: r.cid, step: r.step, attempt: nid, code: code || null });
     Sync.quizOp({ t: 'qdone', attempt: nid, step: r.step, picked: r.picked, answers: r.answers || {}, secs: r.secs || 0 });
     showToast('جارٍ إرسال إجاباتك المحفوظة…', '');
     renderQuiz(); Sync.flush();
   };
+  /* v3.0.44: إرسال تلقائي للإجابات المحفوظة فور وصول كود المسؤول (كل كود يُجرَّب مرة واحدة) */
+  const AT = 'ds_v3_autotried';
+  function rejAuto() {
+    if (!me() || Q || navigator.onLine === false || Sync.pendingCount() > 0) return;
+    const tried = getStore(AT, []) || [];
+    const list = rejMine().sort((a, b) => (a.step || 99) - (b.step || 99));   // الإصحاحات بالترتيب ثم الشامل (0)
+    const c = contest(); if (!c) return;
+    const st = (n) => (srv().steps || []).find((x) => x.step === n) || {};
+    for (const r of list) {
+      // لا نرسل إصحاحًا قبل قبول السابق (والشامل بعد كل الإصحاحات) حتى لا يُرفض ويضيع دور الكود
+      const ready = r.step === 0 ? c.chapters.every((_, n) => st(n + 1).has_done) : (r.step === 1 || st(r.step - 1).has_done);
+      if (!ready) continue;
+      const k = codeFor(r.step);
+      // بدون كود: فقط ما رُفض بسبب ترتيب الإصحاحات وما زال مفتوحًا؛ السيرفر هو صاحب القرار
+      const free = !k && r.reason === 'NOT_YET' && st(r.step).state === 'open' && !st(r.step).attempts;
+      const mark = k ? k.code : 'free:' + r.cid + ':' + r.step;
+      if ((!k && !free) || tried.indexOf(mark) >= 0) continue;
+      setStore(AT, tried.concat(mark).slice(-40));
+      window.q3RejSend(r.id, k ? String(k.code).toUpperCase() : '');
+      return;
+    }
+  }
+  setInterval(rejAuto, 10000);
+
   window.q3RejDrop = function (id) {
     if (!window.confirm('حذف النسخة المحفوظة؟ لن تستطيع إرسالها بعد ذلك.')) return;
     const u = me(); rejSave(rejAll().filter((x) => !(x.id === id && u && x.uid === u.id)));

@@ -158,10 +158,12 @@ const Sync = (function () {
     return null;
   }
   /* ok | stop (انقطاع/جلسة: نوقف ونعيد لاحقًا) | retry (خطأ خادم مؤقت) | drop (رفض نهائي) */
-  function classify(r) {
+  function classify(r, op) {
     if (r.ok) return 'ok';
     if (r.authLost || r.offline || r.config) return 'stop';
     const s = r.status || 0;
+    // v3.0.44: P0002 (غير موجود) يصل بحالة 500 من PostgREST، وهو رفض نهائي لا عطل مؤقت
+    if (op && op.t === 'qdone' && r.error && r.error.code === 'P0002') return 'drop';
     if (s === 0 || s >= 500 || s === 429 || s === 408) return 'retry';
     if (s === 404 && /^PGRST/.test(String((r.error && r.error.code) || ''))) return 'retry';   // دالة SQL لم تُشغَّل بعد: لا نُسقط بيانات المستخدم
     return 'drop';
@@ -234,7 +236,7 @@ const Sync = (function () {
         let res;
         if (!name) res = { ok: false, status: 400, error: { message: 'BAD_OP' } };
         else res = await Auth.rpc(name, rpcArgs(op));
-        const c = classify(res);
+        const c = classify(res, op);
         if (c === 'stop' || c === 'retry') { retryAt = Date.now() + (c === 'stop' ? 5000 : 15000); return { ok: false, offline: c === 'stop' }; }
         saveOutbox(outbox().filter(function (o) { return o.id !== op.id; }));
         if (c === 'ok') onSuccess(op, res); else onDrop(op, res);
